@@ -360,9 +360,12 @@ int modeLife(Host& h, const juce::StringArray& a) {
     // 1) sample rate, buffer size and side chain changes on the fly, with variable blocks
     const double rates[] = {44100, 48000, 88200, 96000, 176400, 192000};
     const int blocks[] = {16, 32, 64, 128, 256, 512, 1024, 2048, 4096};
+    // fewer cycles with --changes / --editor-cycles / --instance-seconds (sanitizer builds run many times slower)
+    const int nChanges = arg(a, "--changes", "300").getIntValue(), nEditor = arg(a, "--editor-cycles", "400").getIntValue();
+    const double instSeconds = arg(a, "--instance-seconds", "30").getDoubleValue();
     int changes = 0;
     bool allFinite = true;
-    for (int k = 0; k < 300; ++k) {
+    for (int k = 0; k < nChanges; ++k) {
         const bool sc = U(rng) < 0.5f;
         p->releaseResources();
         const bool ok = setLayout(*p, sc);
@@ -377,6 +380,7 @@ int modeLife(Host& h, const juce::StringArray& a) {
             allFinite &= fin;
         }
         ++changes;
+        if (k % 50 == 0) std::printf("life: change %d / %d\n", k, nChanges);
     }
     std::printf("life: %d changes of sample rate (44.1-192 kHz), buffer (16-4096, variable blocks) and side chain (off/on)\n", changes);
     check(allFinite, "finite output through the changes");
@@ -388,7 +392,8 @@ int modeLife(Host& h, const juce::StringArray& a) {
     double rss0 = 0;
     {
         AudioThread audio(r);
-        for (int k = 0; k < 400; ++k) {
+        for (int k = 0; k < nEditor; ++k) {
+            if (k % 20 == 0) std::printf("life: editor %d / %d\n", k, nEditor);
             std::unique_ptr<juce::AudioProcessorEditor> ed(p->createEditorIfNeeded());
             if (!ed) { check(false, "editor"); break; }
             const bool desktop = a.contains("--windows");
@@ -402,13 +407,13 @@ int modeLife(Host& h, const juce::StringArray& a) {
             ed.reset();
             juce::MessageManager::getInstance()->runDispatchLoopUntil(1);
             ++opened;
-            if (k == 49) rss0 = rssMb();
+            if (k == std::min(49, nEditor / 8)) rss0 = rssMb();
         }
         std::printf("life: editor opened and closed %d times, scale 0.75-2.0 each time, audio running (%ld blocks)%s\n", opened, audio.blocks.load(),
                     a.contains("--windows") ? ", as desktop windows" : " (painted off-screen)");
     }
     const double rss1 = rssMb();
-    std::printf("life: memory after 50 openings %.1f MB, after %d %.1f MB\n", rss0, opened, rss1);
+    std::printf("life: memory after %d openings %.1f MB, after %d %.1f MB\n", std::min(50, nEditor / 8 + 1), rss0, opened, rss1);
     check(rss1 - rss0 < 20, "memory growth while opening the editor");
 
     // 3) 50 instances in one project
@@ -426,11 +431,11 @@ int modeLife(Host& h, const juce::StringArray& a) {
     }
     bool fin50 = true;
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
-    const int nb = 48000 * 30 / 128;
+    const int nb = int(48000 * instSeconds / 128);
     for (int b = 0; b < nb; ++b)
         for (auto& rr : runners) { bool fin = true; rr->process(128, [&](int, int) { return N(rng); }, &fin); fin50 &= fin; }
     const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
-    std::printf("life: %zu instances, 30 s of audio each in %.1f s (%.2f %% of one core per instance)\n", many.size(), ms / 1000, ms / 1000 / 30 / many.size() * 100);
+    std::printf("life: %zu instances, %.0f s of audio each in %.1f s (%.2f %% of one core per instance)\n", many.size(), instSeconds, ms / 1000, ms / 1000 / instSeconds / many.size() * 100);
     check(many.size() == 50 && fin50, "50 instances");
     for (int k = 0; k < 10; ++k) { std::unique_ptr<juce::AudioProcessorEditor> ed(many[size_t(k)]->createEditorIfNeeded()); juce::MessageManager::getInstance()->runDispatchLoopUntil(2); }
     runners.clear();
@@ -585,12 +590,12 @@ int modeSoak(Host& h, const juce::StringArray& a) {
     Runner r(*p);
     setLayout(*p, true);
     r.prepare(48000, 128);
-    usefulPreset(*p, rng);
     std::unique_ptr<juce::AudioProcessorEditor> ed(noEditor ? nullptr : p->createEditorIfNeeded());
     const double blockMs = 128 * 1000.0 / 48000;
     const long nBlocks = long(hours * 3600 * 1000 / blockMs);
     double t0 = juce::Time::getMillisecondCounterHiRes(), next = t0;
     double sumMs = 0, maxMs = 0; long cnt = 0, nonFinite = 0;
+    std::vector<double> hourly; double sum0 = 0; long cnt0 = 0;  // mean processing time per hour (same 12 settings each hour)
     double firstRss = 0, firstAvg = 0; double lastRss = 0, lastAvg = 0;
     juce::FileOutputStream log(logf);
     log.setPosition(0); log.truncate();
@@ -607,13 +612,16 @@ int modeSoak(Host& h, const juce::StringArray& a) {
         const double t = b * blockMs / 1000;
         for (int j = 0; j < 4; ++j) { auto* q = ps[(int) ((b / 3000 + j * 37) % ps.size())]; q->setValue(float(0.5 + 0.5 * std::sin(t * (0.3 + 0.1 * j)))); }
         if (b % 750 == 0) ps[std::uniform_int_distribution<int>(0, ps.size() - 1)(rng)]->setValue(U(rng));
-        if (b % 112500 == 0 && b) usefulPreset(*p, rng);
+        // a new set of bands every 5 minutes; the 12 sets repeat every hour, so hour 1 and the last hour have the same
+        // settings and their processing time can be compared
+        if (b % 112500 == 0) { std::mt19937 pr(1000 + unsigned((b / 112500) % 12)); usefulPreset(*p, pr); }
+        if (b % 1350000 == 0) { auto& hs = hourly; if (cnt0 > 0) hs.push_back(sum0 / cnt0 * 1000); sum0 = 0; cnt0 = 0; }
         const double s0 = juce::Time::getMillisecondCounterHiRes();
         bool fin = true;
         r.process(128, [&](int c, int i) { return 0.2f * N(rng) + 0.2f * float(std::sin(ph + (c + 1) * 0.05 * i)); }, &fin);
         const double d = juce::Time::getMillisecondCounterHiRes() - s0;
         ph += 0.05 * 128;
-        sumMs += d; maxMs = std::max(maxMs, d); ++cnt; nonFinite += !fin; ++totalBlocks;
+        sumMs += d; maxMs = std::max(maxMs, d); ++cnt; nonFinite += !fin; ++totalBlocks; sum0 += d; ++cnt0;
         // the message loop runs as in a DAW (every ~50 ms of audio), with or without the editor
         if (b % 20 == 0) { if (ed) ed->repaint(); juce::MessageManager::getInstance()->runDispatchLoopUntil(1); }
         next += blockMs;
@@ -636,7 +644,12 @@ int modeSoak(Host& h, const juce::StringArray& a) {
                 hours, firstRss, lastRss, firstAvg, lastAvg);
     check(nonFinite == 0, "finite output for the whole run");
     check(firstRss <= 0 || lastRss - firstRss < 10, "memory growth over the run");
-    check(firstAvg <= 0 || lastAvg < firstAvg * 1.3, "processing time growth over the run");
+    if (cnt0 > 0 && totalBlocks % 1350000 == 0) hourly.push_back(sum0 / cnt0 * 1000);
+    juce::String hs; for (double h : hourly) hs << juce::String(h, 2) << " ";
+    std::printf("soak: mean processing time per hour (same settings every hour), us per block: %s\n", hs.toRawUTF8());
+    log << "# hourly_us " << hs << "\n"; log.flush();
+    // the first hour against the last: the same settings, so more time means the plug-in got slower
+    check(hourly.size() < 2 || hourly.back() < hourly.front() * 1.2, "processing time growth from the first hour to the last");
     ed.reset();
     p->releaseResources();
     return g_fail ? 1 : 0;
@@ -644,6 +657,7 @@ int modeSoak(Host& h, const juce::StringArray& a) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);  // a line at a time, also into a pipe (CI logs show progress)
     juce::ScopedJuceInitialiser_GUI init;
     loadGuard();
     juce::StringArray a;

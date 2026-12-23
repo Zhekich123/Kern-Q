@@ -152,7 +152,7 @@ jobs:
           # past the 128 locks ThreadSanitizer's lock-order checker can track per thread: that checker is off here, race
           # detection stays on
           TSAN_OPTIONS: halt_on_error=1:detect_deadlocks=0:suppressions=${{ github.workspace }}/tools/tsan.supp:print_suppressions=1
-        run: xvfb-run -a build/tools/plugstress/plugstress_artefacts/RelWithDebInfo/plugstress --plugin build/deq/deq_artefacts/RelWithDebInfo/VST3/Kern-Q.vst3 life
+        run: xvfb-run -a build/tools/plugstress/plugstress_artefacts/RelWithDebInfo/plugstress --plugin build/deq/deq_artefacts/RelWithDebInfo/VST3/Kern-Q.vst3 --changes 100 --editor-cycles 40 --instance-seconds 3 life
       - name: States (host and plug-in both instrumented)
         timeout-minutes: 60
         env:
