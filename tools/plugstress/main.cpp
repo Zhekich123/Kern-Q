@@ -82,9 +82,12 @@ double heapMb() {
     malloc_statistics_t st{};
     malloc_zone_statistics(nullptr, &st);
     return st.size_in_use / 1048576.0;
-#else
+#elif defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 33)
     struct mallinfo2 mi = mallinfo2();
     return (double) mi.uordblks / 1048576.0;
+#else
+    struct mallinfo mi = mallinfo();  // older glibc (the release build system has 2.28): int fields, enough below 2 GB
+    return (double) (unsigned) mi.uordblks / 1048576.0;
 #endif
 }
 
