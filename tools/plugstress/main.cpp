@@ -414,7 +414,9 @@ int modeLife(Host& h, const juce::StringArray& a) {
     }
     const double rss1 = rssMb();
     std::printf("life: memory after %d openings %.1f MB, after %d %.1f MB\n", std::min(50, nEditor / 8 + 1), rss0, opened, rss1);
-    check(rss1 - rss0 < 20, "memory growth while opening the editor");
+    // --no-memory-check: under AddressSanitizer freed memory is held in quarantine (up to 256 MB), so the process grows
+    // by design; leaks are then found by LeakSanitizer at exit
+    if (!a.contains("--no-memory-check")) check(rss1 - rss0 < 20, "memory growth while opening the editor");
 
     // 3) 50 instances in one project
     std::vector<std::unique_ptr<juce::AudioPluginInstance>> many;
