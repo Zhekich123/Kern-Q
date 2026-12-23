@@ -1,0 +1,60 @@
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  linux:
+    # Rocky Linux 8 (glibc 2.28): the plug-in runs on Ubuntu 18.10, Debian 10, Fedora 29, RHEL 8 and newer
+    runs-on: ubuntu-latest
+    container: rockylinux:8
+    steps:
+      - name: Tools and libraries
+        run: |
+          dnf -y install dnf-plugins-core epel-release
+          dnf config-manager --set-enabled powertools
+          dnf -y install gcc-toolset-12 cmake git make pkgconf-pkg-config curl unzip zip binutils which \
+            alsa-lib-devel libX11-devel libXext-devel libXrandr-devel libXinerama-devel libXcursor-devel libXcomposite-devel \
+            freetype-devel fontconfig-devel mesa-libGL-devel xorg-x11-server-Xvfb
+          cmake --version
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build
+        run: |
+          source /opt/rh/gcc-toolset-12/enable
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target deq_VST3 deq_CLAP deq_tests -j "$(nproc)"
+      - name: Tests
+        run: ./build/deq/deq_tests
+      - name: Package
+        run: |
+          A=build/deq/deq_artefacts/Release
+          echo "newest glibc symbol: $(objdump -T $A/VST3/Kern-Q.vst3/Contents/x86_64-linux/Kern-Q.so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
+          D=Kern-Q-1.0.0-Linux-x86_64
+          mkdir -p dist/$D && cp -r $A/VST3/Kern-Q.vst3 $A/CLAP/Kern-Q.clap LICENSE docs/install-linux.md dist/$D/
+          cd dist && zip -qry $D.zip $D && sha256sum $D.zip | tee $D.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kern-Q-Linux-x86_64
+          path: dist/*.zip*
+
+  linux-validate:
+    # the build made on the old system, checked on a current one
+    needs: linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Kern-Q-Linux-x86_64
+      - name: pluginval (strictness 10)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libfreetype6 libfontconfig1 libgl1 unzip
+          sha256sum -c Kern-Q-1.0.0-Linux-x86_64.zip.sha256
+          unzip -q Kern-Q-1.0.0-Linux-x86_64.zip
+          curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip
+          unzip -o pv.zip
+          xvfb-run -a ./pluginval --strictness-level 10 --validate-in-process Kern-Q-1.0.0-Linux-x86_64/Kern-Q.vst3

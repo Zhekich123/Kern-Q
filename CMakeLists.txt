@@ -1,0 +1,35 @@
+cmake_minimum_required(VERSION 3.22)
+# macOS: universal build and minimum system 11.0 - before project(), otherwise project() puts empty values into the cache
+if(APPLE)
+    set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "universal binary")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "minimum macOS version")
+endif()
+project(Kernlab VERSION 1.0.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+option(AC_BUILD_PLUGINS "Build the plug-in (JUCE)" ON)
+option(AC_BUILD_TESTS "Build the core_dsp tests (Catch2)" ON)
+
+# Libraries (git submodules)
+if(AC_BUILD_TESTS)
+    add_subdirectory(libs/Catch2 EXCLUDE_FROM_ALL)
+    enable_testing()
+endif()
+if(AC_BUILD_PLUGINS)
+    add_subdirectory(libs/JUCE EXCLUDE_FROM_ALL)
+    add_subdirectory(libs/clap-juce-extensions EXCLUDE_FROM_ALL)
+endif()
+
+# Common flags: warnings and strict math (identical sound on all platforms)
+add_library(ac_compile_options INTERFACE)
+if(MSVC)
+    target_compile_options(ac_compile_options INTERFACE /W4 /permissive- /fp:precise /utf-8)
+else()
+    target_compile_options(ac_compile_options INTERFACE -Wall -Wextra -ffp-contract=off -fno-fast-math)
+endif()
+
+add_subdirectory(deq)
