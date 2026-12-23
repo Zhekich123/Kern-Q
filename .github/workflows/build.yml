@@ -2,8 +2,15 @@ name: Build
 
 on:
   workflow_dispatch:
+    inputs:
+      soak_hours:
+        description: 'Hours for the long run on Linux (a GitHub job ends at 6 h)'
+        default: '5.5'
   push:
     tags: ['v*']
+
+env:
+  V: 1.0.1
 
 jobs:
   linux:
@@ -25,21 +32,27 @@ jobs:
       - name: Build
         run: |
           source /opt/rh/gcc-toolset-12/enable
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target deq_VST3 deq_CLAP deq_tests -j "$(nproc)"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DKERNQ_BUILD_CHECKS=ON
+          cmake --build build --target deq_VST3 deq_CLAP deq_tests plugstress rtguard -j "$(nproc)"
       - name: Tests
         run: ./build/deq/deq_tests
       - name: Package
         run: |
           A=build/deq/deq_artefacts/Release
           echo "newest glibc symbol: $(objdump -T $A/VST3/Kern-Q.vst3/Contents/x86_64-linux/Kern-Q.so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
-          D=Kern-Q-1.0.0-Linux-x86_64
+          D=Kern-Q-$V-Linux-x86_64
           mkdir -p dist/$D && cp -r $A/VST3/Kern-Q.vst3 $A/CLAP/Kern-Q.clap LICENSE docs/install-linux.md dist/$D/
           cd dist && zip -qry $D.zip $D && sha256sum $D.zip | tee $D.zip.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: Kern-Q-Linux-x86_64
           path: dist/*.zip*
+      - name: Check tools
+        run: mkdir -p checks && cp build/tools/plugstress/plugstress_artefacts/Release/plugstress build/tools/rtguard/librtguard.so tools/plugstress/soak.sh checks/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checks-linux
+          path: checks/
 
   linux-validate:
     # the build made on the old system, checked on a current one
@@ -53,8 +66,130 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb libfreetype6 libfontconfig1 libgl1 unzip
-          sha256sum -c Kern-Q-1.0.0-Linux-x86_64.zip.sha256
-          unzip -q Kern-Q-1.0.0-Linux-x86_64.zip
+          sha256sum -c Kern-Q-$V-Linux-x86_64.zip.sha256
+          unzip -q Kern-Q-$V-Linux-x86_64.zip
           curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip
           unzip -o pv.zip
-          xvfb-run -a ./pluginval --strictness-level 10 --validate-in-process Kern-Q-1.0.0-Linux-x86_64/Kern-Q.vst3
+          xvfb-run -a ./pluginval --strictness-level 10 --validate-in-process Kern-Q-$V-Linux-x86_64/Kern-Q.vst3
+
+  linux-checks:
+    # robustness checks of the release archive on a current system (see TESTING.md)
+    needs: linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Kern-Q-Linux-x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: checks-linux
+          path: checks
+      - name: Unpack
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb libfreetype6 libfontconfig1 libgl1 unzip
+          sha256sum -c Kern-Q-$V-Linux-x86_64.zip.sha256 && unzip -q Kern-Q-$V-Linux-x86_64.zip
+          chmod +x checks/plugstress checks/soak.sh
+      - name: Audio thread (allocations, locks, system calls)
+        run: LD_PRELOAD=$PWD/checks/librtguard.so xvfb-run -a checks/plugstress --plugin Kern-Q-$V-Linux-x86_64/Kern-Q.vst3 --scope KernqAudioProcessor rt
+      - name: Fuzzing
+        run: xvfb-run -a checks/plugstress --plugin Kern-Q-$V-Linux-x86_64/Kern-Q.vst3 --seconds 900 fuzz
+      - name: Lifecycle
+        run: xvfb-run -a checks/plugstress --plugin Kern-Q-$V-Linux-x86_64/Kern-Q.vst3 life
+      - name: States
+        run: xvfb-run -a checks/plugstress --plugin Kern-Q-$V-Linux-x86_64/Kern-Q.vst3 state
+      - name: Install by the guide and find the plug-in
+        run: |
+          mkdir -p ~/.vst3 ~/.clap
+          cp -r Kern-Q-$V-Linux-x86_64/Kern-Q.vst3 ~/.vst3/ && cp -r Kern-Q-$V-Linux-x86_64/Kern-Q.clap ~/.clap/
+          curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip && unzip -o -q pv.zip
+          xvfb-run -a ./pluginval --strictness-level 5 --validate-in-process ~/.vst3/Kern-Q.vst3
+          xvfb-run -a checks/plugstress --plugin ~/.vst3/Kern-Q.vst3 state
+
+  linux-sanitizers:
+    # the same commit built with AddressSanitizer + UndefinedBehaviorSanitizer, and with ThreadSanitizer
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        san: [address-undefined, thread]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build xvfb unzip libasound2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxcomposite-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+          # the sanitizer runtimes as shared libraries (as on macOS): the plug-in module links against them (JUCE links
+          # modules with --no-undefined), and the tests' own operator new (allocation guard) replaces the runtime's
+          if [ "${{ matrix.san }}" = thread ]; then F="-fsanitize=thread -shared-libsan"
+          else F="-fsanitize=address,undefined -fno-sanitize-recover=undefined -shared-libsan"; fi
+          echo "LD_LIBRARY_PATH=$(dirname "$(clang -print-file-name=libclang_rt.tsan-x86_64.so)")" >> "$GITHUB_ENV"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DKERNQ_BUILD_CHECKS=ON \
+            -DCMAKE_C_FLAGS="$F -fno-omit-frame-pointer" -DCMAKE_CXX_FLAGS="$F -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="$F" -DCMAKE_SHARED_LINKER_FLAGS="$F" -DCMAKE_MODULE_LINKER_FLAGS="$F"
+          cmake --build build --target deq_VST3 deq_tests plugstress
+      - name: Tests
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:suppressions=${{ github.workspace }}/tools/tsan.supp:print_suppressions=1
+        run: ./build/deq/deq_tests
+      - name: Fuzzing (host and plug-in both instrumented)
+        timeout-minutes: 60
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:suppressions=${{ github.workspace }}/tools/tsan.supp:print_suppressions=1
+        run: xvfb-run -a build/tools/plugstress/plugstress_artefacts/RelWithDebInfo/plugstress --plugin build/deq/deq_artefacts/RelWithDebInfo/VST3/Kern-Q.vst3 --seconds 300 fuzz
+      - name: Lifecycle (host and plug-in both instrumented)
+        timeout-minutes: 60
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          # hundreds of plug-in releases and editor openings leave hundreds of JUCE lock objects 'held' (see tools/tsan.supp),
+          # past the 128 locks ThreadSanitizer's lock-order checker can track per thread: that checker is off here, race
+          # detection stays on
+          TSAN_OPTIONS: halt_on_error=1:detect_deadlocks=0:suppressions=${{ github.workspace }}/tools/tsan.supp:print_suppressions=1
+        run: xvfb-run -a build/tools/plugstress/plugstress_artefacts/RelWithDebInfo/plugstress --plugin build/deq/deq_artefacts/RelWithDebInfo/VST3/Kern-Q.vst3 life
+      - name: States (host and plug-in both instrumented)
+        timeout-minutes: 60
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:suppressions=${{ github.workspace }}/tools/tsan.supp:print_suppressions=1
+        run: xvfb-run -a build/tools/plugstress/plugstress_artefacts/RelWithDebInfo/plugstress --plugin build/deq/deq_artefacts/RelWithDebInfo/VST3/Kern-Q.vst3 state
+      - name: pluginval (strictness 10) on the instrumented plug-in
+        if: matrix.san == 'address-undefined'
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip && unzip -o -q pv.zip
+          LD_PRELOAD="$(clang -print-file-name=libclang_rt.asan-x86_64.so)" xvfb-run -a ./pluginval --strictness-level 10 --validate-in-process build/deq/deq_artefacts/RelWithDebInfo/VST3/Kern-Q.vst3
+
+  linux-soak:
+    # the long run on Linux: as long as one GitHub job allows (the 12-hour run is made on macOS)
+    if: github.event_name == 'workflow_dispatch'
+    needs: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Kern-Q-Linux-x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: checks-linux
+          path: checks
+      - name: Long run with automation
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb libfreetype6 libfontconfig1 libgl1 unzip
+          unzip -q Kern-Q-$V-Linux-x86_64.zip && chmod +x checks/plugstress
+          xvfb-run -a checks/plugstress --plugin Kern-Q-$V-Linux-x86_64/Kern-Q.vst3 --hours "${{ github.event.inputs.soak_hours }}" --log soak.tsv soak
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: soak-linux
+          path: soak.tsv

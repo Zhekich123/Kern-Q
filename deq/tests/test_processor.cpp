@@ -733,3 +733,34 @@ TEST_CASE("dynamics: past the 30 dB limit the way back counts its nodes from the
     CHECK(std::abs(settled(false) - 29.979) < 0.005);
     CHECK(std::abs(settled(true) - 29.872) < 0.005);
 }
+
+TEST_CASE("non-finite input and overflow do not leave the processor broken (1.0.1)", "[processor][robust]") {
+    const int n = 48000;
+    BandParams b; b.used = true; b.shape = Shape::Bell; b.freq = 1000; b.q = 2; b.gain = 6;
+    BandParams d = b; d.freq = 3000; d.dyn.enabled = true; d.dyn.range = -10; d.dyn.threshold = -40; d.dyn.external = true;
+    auto finite = [](const std::vector<float>& v) { for (float x : v) if (!std::isfinite(x)) return false; return true; };
+    for (float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()}) {
+        Processor p; p.prepare(48000); p.setBand(0, b); p.setBand(1, d);
+        auto l = noise(n, 31), r = noise(n, 32);
+        std::vector<float> sc(size_t(n), 0.1f);
+        for (int i = 100; i < 140; ++i) { l[size_t(i)] = bad; sc[size_t(i)] = bad; }  // a burst in the main input and the side chain
+        for (int s = 0; s < n; s += 256) { p.setSidechain(sc.data() + s, sc.data() + s); p.process(l.data() + s, r.data() + s, std::min(256, n - s)); }
+        CHECK(finite(l)); CHECK(finite(r));
+    }
+    // 24 bands of +30 dB at one frequency, gain scale 200 %, +24 dBFS: the numbers overflow; the output is silent for
+    // that block and the processor works again when the input is sane
+    Processor p; p.prepare(48000);
+    for (int k = 0; k < kMaxBands; ++k) { BandParams e; e.used = true; e.freq = 1000; e.q = 1; e.gain = 30; p.setBand(k, e); }
+    p.setGainScale(200);
+    std::vector<float> l(static_cast<size_t>(n)), r(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) l[size_t(i)] = r[size_t(i)] = 15.85f * float(std::sin(2 * 3.14159265358979 * 1000.0 * i / 48000.0));
+    for (int s = 0; s < n; s += 256) p.process(l.data() + s, r.data() + s, std::min(256, n - s));
+    CHECK(finite(l)); CHECK(finite(r));
+    for (int k = 0; k < kMaxBands; ++k) { BandParams e; e.used = true; e.freq = 1000; e.q = 1; e.gain = 3; p.setBand(k, e); }
+    p.setGainScale(100);
+    auto x = noise(n, 33), y = noise(n, 34);
+    for (int s = 0; s < n; s += 256) p.process(x.data() + s, y.data() + s, std::min(256, n - s));
+    CHECK(finite(x)); CHECK(finite(y));
+    double e = 0; for (int i = n / 2; i < n; ++i) e += double(x[size_t(i)]) * x[size_t(i)];
+    CHECK(e > 0);
+}

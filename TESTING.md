@@ -1,0 +1,121 @@
+# Testing — Kern-Q 1.0.1
+
+What was checked before release 1.0.1, on which systems, and the results. Every check was run on the **release
+archives as published** (downloaded from the release page; GitHub and the mirror carry byte-identical files), except
+the sanitizer runs, which need their own builds of the same commit. The tools are in this repository
+(`tools/plugstress`, `tools/rtguard`), so every check can be repeated.
+
+## Why 1.0.1
+
+The same checks run on 1.0.0 found three faults, all fixed in 1.0.1 (details in [CHANGELOG.md](CHANGELOG.md)):
+
+| Check on 1.0.0 | Found |
+|---|---|
+| Fuzzing | After a NaN or infinite input sample the filters stayed broken and the output was NaN until the plug-in was reloaded. |
+| Damaged states | A saved value of `nan` or `inf` loaded as a parameter outside its range and made the output NaN. |
+| Audio thread | Two lookup tables were built on first use under a lock, on the audio thread (once per session). |
+
+1.0.1 sounds exactly like 1.0.0 with normal input: every test render matches.
+
+## Systems
+
+| | macOS | Linux |
+|---|---|---|
+| Machine | Apple M4, macOS 26 | GitHub Actions `ubuntu-latest` (x86_64) |
+| Build | universal (arm64 + x86_64), minimum macOS 11, from this repository | Rocky Linux 8, GCC 12 (glibc 2.28), from this repository |
+| Formats checked | VST3, AU, CLAP | VST3, CLAP |
+| Intel | unit tests run as x86_64 (Rosetta 2); CLAP entry loaded as x86_64 | native x86_64 |
+
+## Results
+
+| Check | macOS | Linux |
+|---|---|---|
+| Unit tests (47 test cases, 131 433 checks, including bit-exact renders) | pass (arm64 and x86_64) | pass |
+| pluginval, strictness 10, release VST3 | pass | pass |
+| auval, release AU | pass | — |
+| Audio thread: allocations, locks, system calls | 0 | 0 |
+| AddressSanitizer + UndefinedBehaviorSanitizer | no reports | no reports |
+| ThreadSanitizer | no reports | no reports in Kern-Q (one JUCE framework report, see below) |
+| Fuzzing | pass | pass |
+| Sample rate, buffer size and side-chain changes | pass | pass |
+| Editor opened and closed 400 times, rescaled | pass | pass |
+| 50 instances | pass | pass |
+| Damaged, empty, old and future states | pass | pass |
+| Long run with automation | 12 h: SOAK_MAC | 5.5 h: SOAK_LINUX |
+| Install by the guide, found and opened by a host | pass | pass |
+
+### Audio thread
+`tools/rtguard` is preloaded into the host (`DYLD_INSERT_LIBRARIES` / `LD_PRELOAD`) and replaces `malloc`, `free`,
+`calloc`, `realloc`, aligned allocation, `pthread_mutex_*`, `pthread_rwlock_*`, `pthread_cond_*wait`,
+`os_unfair_lock`, `sem_wait`, `sleep` calls, `read`, `write`, `open`, `fopen`, `close` and `mmap`. Inside the host's
+audio callback each call is recorded with its stack. `plugstress rt` ran 108 configurations: 44.1, 48, 88.2, 96,
+176.4 and 192 kHz × buffers of 16 to 4096 samples × side chain off and on, with variable block sizes and automation of
+every parameter. Calls made inside Kern-Q's own processing: **0** on both systems.
+
+The JUCE VST3 wrapper (framework code, not Kern-Q's) takes an uncontended lock once per block and once per host
+parameter change. No code in Kern-Q takes that lock, so the audio thread never waits on it; this is the same in every
+JUCE plug-in.
+
+### Sanitizers
+The same commit built with `-fsanitize=address,undefined` and with `-fsanitize=thread` (macOS: Apple clang; Linux:
+clang 21), host and plug-in both instrumented: unit tests, `plugstress fuzz`, `life` and `state`, and pluginval at
+strictness 10 (macOS: ASan, UBSan and TSan; Linux: ASan and UBSan). No reports from Kern-Q's code.
+
+ThreadSanitizer on Linux reports one "destroy of a locked mutex" inside JUCE's `MessageManager::Lock` when the plug-in
+is released: when the calling thread already holds the message manager, the lock object returns without marking
+itself acquired and is destroyed with its own entry mutex still locked. That mutex belongs to the one short-lived lock
+object, so no thread can wait on it and nothing follows from it. It is suppressed by name in `tools/tsan.supp`;
+every other report would still stop the run.
+
+### Fuzzing
+`plugstress fuzz`, 30 minutes of audio on macOS and 15 on Linux, blocks of 1 to 512 samples: random and extreme values
+and jumps of every parameter, block-wise automation; input noise, tones, silence, denormals (1e-40), +24 dBFS, NaN,
++inf, -inf and single NaN samples. Required: finite output for finite input, and normal output again within one
+second after a non-finite input. macOS: 1266 non-finite input segments, recovery every time; Linux: 638, every time.
+With the most extreme settings (24 bands boosting one frequency, Gain Scale 200 %, +24 dBFS input) the output becomes
+very loud, as the settings ask; if the numbers overflow, that block is muted and the filters start again.
+
+### Lifecycle
+`plugstress life`: 300 changes of sample rate (44.1–192 kHz), buffer size (16–4096, variable blocks) and side-chain
+layout (connected / disconnected) while playing; the editor created and destroyed 400 times, each time rescaled to
+0.75, 1, 1.25, 1.5 and 2 and painted, while audio ran on another thread (memory after 400 openings: macOS +1.9 MB,
+Linux +0.1 MB); 50 instances playing at once (0.51 % of one core per instance on the M4).
+
+### States
+`plugstress state`: 776 states per run — empty, 200 random byte strings up to 70 kB, 200 truncated, 300 with flipped
+bits, and 75 edited copies of a real state: every value `nan`, `inf`, `-inf`, `1e300`, out of range, empty or text;
+model versions 0 to 999 and negative; no parameters; wrong root; missing or absurd attributes; random values. Required:
+no crash, every parameter inside its range, finite output. A good state then loads back within float rounding
+(largest relative change 4e-7) and a second save and load is byte-identical.
+
+### Long run
+`plugstress soak`, at real-time pace: 48 kHz, 128-sample blocks, side chain on, editor open, slow sweeps of several
+parameters every block, a parameter jump about every 2 s and a new set of bands every 5 minutes. A log line every
+5 minutes: time, memory, average and worst time per block, load, non-finite blocks. On macOS the run was started as its
+own process under `caffeinate -dims`, restarted if it was ever cut short. SOAK_DETAILS
+
+### Install on a clean system
+macOS: a fresh home folder; the archive marked with the quarantine flag the way a browser marks downloads; the steps
+of [docs/install-macos.md](docs/install-macos.md) followed literally; after step 4 no quarantine flag is left; a host
+scan of the standard plug-in folders (`plugstress scan`, as a DAW scans them) finds Kern-Q 1.0.1, opens it, plays it
+and shows the editor. The CLAP entry point and factory load on arm64 and x86_64. AU: `auval -v aufx Krnq Acln`.
+Linux: a fresh Ubuntu runner; the steps of [docs/install-linux.md](docs/install-linux.md); pluginval and
+`plugstress state` load the plug-in from `~/.vst3`.
+
+## Not covered
+- Windows (no build yet).
+- Hosts were not driven by hand for this release; the host checks are pluginval, auval and `plugstress`, which loads
+  the plug-in through JUCE's VST3 and AU hosting code, as many DAWs do.
+- ThreadSanitizer was run with pluginval on macOS only.
+
+## Repeating the checks
+```
+cmake -S . -B build -DKERNQ_BUILD_CHECKS=ON && cmake --build build --target plugstress rtguard
+P=build/tools/plugstress/plugstress_artefacts/Release/plugstress
+DYLD_INSERT_LIBRARIES=build/tools/rtguard/librtguard.dylib $P --plugin Kern-Q.vst3 --scope KernqAudioProcessor rt   # Linux: LD_PRELOAD=.../librtguard.so
+$P --plugin Kern-Q.vst3 --seconds 900 fuzz
+$P --plugin Kern-Q.vst3 life
+$P --plugin Kern-Q.vst3 state
+tools/plugstress/soak.sh "$PWD/Kern-Q.vst3" 12 soak-logs
+```
+The Linux checks run in [.github/workflows/build.yml](.github/workflows/build.yml).

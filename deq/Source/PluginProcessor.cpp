@@ -275,6 +275,10 @@ void KernqAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         scL = buffer.getReadPointer (mainChannels);
         scR = scChannels > 1 ? buffer.getReadPointer (mainChannels + 1) : nullptr;
     }
+    // a non-finite sample from upstream is silence here too: the analyzer sees the input before the engine does
+    for (int c = 0; c < juce::jmin (buffer.getNumChannels(), mainChannels + scChannels); ++c)
+        for (auto* x = buffer.getWritePointer (c), *e = x + ns; x != e; ++x)
+            if (! std::isfinite (*x)) *x = 0.0f;
     const bool an = analyzerOn.load (std::memory_order_relaxed);
     scShown.store (anySc && scL != nullptr, std::memory_order_relaxed);
     if (an)
@@ -338,10 +342,24 @@ void KernqAudioProcessor::setStateInformation (const void* data, int sizeInBytes
             for (const auto& child : tree)
                 if (child.getProperty ("id").toString() == "b1_thrAuto")
                     hasAuto = true;
-            modelVersion.store (juce::jlimit (1, kModelVersion, (int) tree.getProperty ("modelVersion", kModelVersion)));
+            // a damaged or hand-edited state: a value that is not a number takes the default, one out of range is
+            // clamped (jlimit passes NaN through, and so would the parameter)
+            auto finiteOr = [] (const juce::var& v, double def) { const double d = (double) v; return std::isfinite (d) ? d : def; };
+            for (auto child : tree)
+                if (child.hasType ("PARAM"))
+                    if (auto* prm = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (child.getProperty ("id").toString())))
+                    {
+                        const auto& r = prm->getNormalisableRange();
+                        const double def = r.convertFrom0to1 (prm->getDefaultValue());
+                        const auto& v = child.getProperty ("value");
+                        const double d = v.isString() && ! v.toString().trim().containsAnyOf ("0123456789") ? def : finiteOr (v, def);
+                        child.setProperty ("value", juce::jlimit ((double) r.start, (double) r.end, d), nullptr);
+                    }
+            const double mv = finiteOr (tree.getProperty ("modelVersion", kModelVersion), kModelVersion);
+            modelVersion.store (juce::jlimit (1, kModelVersion, (int) juce::jlimit (-1.0e6, 1.0e6, mv)));
             dirtyBands.store (0xffffffffu);   // the model decides how the bands are read
-            uiDbRange.store (juce::jlimit (3.0f, 30.0f, (float) (double) tree.getProperty ("uiDbRange", 12.0)));
-            uiScale.store (juce::jlimit (0.6f, 2.0f, (float) (double) tree.getProperty ("uiScale", 1.0)));
+            uiDbRange.store ((float) juce::jlimit (3.0, 30.0, finiteOr (tree.getProperty ("uiDbRange", 12.0), 12.0)));
+            uiScale.store ((float) juce::jlimit (0.6, 2.0, finiteOr (tree.getProperty ("uiScale", 1.0), 1.0)));
             apvts.replaceState (tree);
             if (! hasAuto)
                 for (int b = 0; b < kBands; ++b)

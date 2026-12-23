@@ -2,7 +2,7 @@
 
 The build targets glibc 2.28 or later (Ubuntu 18.10, Debian 10, Fedora 29, RHEL/Rocky/Alma 8 and newer). No root rights needed.
 
-1. Download and unzip `Kern-Q-1.0.0-Linux-x86_64.zip`.
+1. Download and unzip `Kern-Q-1.0.1-Linux-x86_64.zip`.
 2. Copy the plug-in for your DAW:
 
    | File | Destination |

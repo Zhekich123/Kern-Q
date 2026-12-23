@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.1 — 2026-12-24
+
+Reliability update. The sound is unchanged: every test render of 1.0.0 is reproduced exactly.
+
+Fixed:
+- A corrupt input sample (NaN or infinity) from a plug-in or source earlier in the chain no longer leaves Kern-Q
+  silent or broken for the rest of the session: such samples are treated as silence, in the main input and in the
+  side chain, and the spectrum analyzer no longer sees them.
+- With extreme settings (many bands boosting the same frequency at high Gain Scale and a very hot input) the numbers
+  could overflow and the filters stayed broken; now that block is muted and the filters start again cleanly.
+- A damaged or hand-edited project or preset with invalid numbers loads with safe values instead of breaking the
+  output: a value that is not a number takes the parameter's default, an out-of-range value is clamped.
+- Two internal lookup tables are now filled when the plug-in loads instead of on first use, so the audio thread never
+  waits on a lock (it happened once per session, on the first use of a steep bell or a high-order filter).
+
+Added:
+- Robustness check tools used for this release: `tools/plugstress` (drives a built plug-in through rate and buffer
+  changes, fuzzing, editor and state tests and long runs) and `tools/rtguard` (counts memory allocations, locks and
+  system calls on the audio thread). See [TESTING.md](TESTING.md).
+
 ## 1.0.0 — 2026-12-23
 
 First public release.

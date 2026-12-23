@@ -831,11 +831,10 @@ static Design butterOf(const Biquad& h1, int M, double phiRef) {
 // at half the gain (in dB) stay where they are, the top gets flatter and the skirts steeper (measured). Numerator and
 // denominator are polynomials of degree 2M in phi, each split into M minimum-phase sections.
 // e^(i pi (2k + 1) / M), computed once per (M, k) (M <= 8)
-static cd unitRoot(int M, int k) {
-    struct T { cd v[9][8]; T() { for (int m = 1; m <= 8; ++m) for (int j = 0; j < m; ++j) v[m][j] = std::polar(1.0, kPi * (2.0 * j + 1.0) / m); } };
-    static const T t;
-    return t.v[M][k];
-}
+// (filled when the library loads: a function-local static would be built on first use, under a lock, on the audio thread)
+struct UnitRoots { cd v[9][8]; UnitRoots() { for (int m = 1; m <= 8; ++m) for (int j = 0; j < m; ++j) v[m][j] = std::polar(1.0, kPi * (2.0 * j + 1.0) / m); } };
+static const UnitRoots kUnitRoots;
+static cd unitRoot(int M, int k) { return kUnitRoots.v[M][k]; }
 static Design bellNFrom(const Vec5& c, double f0, double g, double Q, double fs, int M, bool iterRoots);
 static Vec5 bellC(double f0, double g, double Q, double fs, BellCache* cache) {  // the bell's power coefficients
     Mat5 Mx; Vec5 r, xx{}; double p0;
@@ -1387,11 +1386,10 @@ OrderLayout layoutOf(int n) {
     if (n == 5) return {1, true, 2.5};  // the middle: 1 - 2 / 2.5 = 1 / 5
     return {n / 4, (n / 2) % 2 == 1, 0.5 * n};
 }
-cd pairDirection(int n, int k) {
-    struct T { cd v[17][4]; T() { for (int m = 3; m <= 16; ++m) for (int j = 0; j < 4; ++j) v[m][j] = -std::polar(1.0, kPi * 0.5 * (1 - (2.0 * j + 1) / (0.5 * m))); } };
-    static const T t;
-    return t.v[n][k];
-}
+// filled when the library loads (see kUnitRoots)
+struct PairDirections { cd v[17][4]; PairDirections() { for (int m = 3; m <= 16; ++m) for (int j = 0; j < 4; ++j) v[m][j] = -std::polar(1.0, kPi * 0.5 * (1 - (2.0 * j + 1) / (0.5 * m))); } };
+const PairDirections kPairDirections;
+cd pairDirection(int n, int k) { return kPairDirections.v[n][k]; }
 }  // namespace
 
 // one section of a bell: points at its extremum, just below it and lower down (by the Q of the band)

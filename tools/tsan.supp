@@ -1,0 +1,8 @@
+# ThreadSanitizer suppressions for the Linux check run (see TESTING.md).
+#
+# JUCE framework, not Kern-Q's code: MessageManager::Lock::tryAcquire() returns true without marking the lock as
+# acquired when the calling thread already holds the message manager, so exit() skips releasing the lock object's own
+# entry mutex and the object is destroyed with it still locked ("destroy of a locked mutex"). The mutex belongs to that
+# one stack-local lock object, so no other thread can ever wait on it: no deadlock and no data race follow. Seen on
+# Linux when the plug-in is released (the VST3 wrapper takes this lock there).
+mutex:juce::MessageManager::Lock::~Lock

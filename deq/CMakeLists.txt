@@ -26,7 +26,7 @@ if(AC_BUILD_PLUGINS)
     juce_add_plugin(deq
         COMPANY_NAME "Kernlab"
         PRODUCT_NAME "Kern-Q"
-        VERSION 1.0.0
+        VERSION 1.0.1
         PLUGIN_MANUFACTURER_CODE Acln
         PLUGIN_CODE Krnq
         BUNDLE_ID com.kernlab.kernq

@@ -839,6 +839,10 @@ bool Processor::atRest() {
 
 void Processor::process(float* left, float* right, int numSamples) {
     const bool stereo = right != nullptr;
+    // a non-finite input sample (from a broken source upstream) is taken as silence: in the filter memory it would stay
+    // for good and the band would put out nothing but NaN from then on
+    for (int i = 0; i < numSamples; ++i) if (!std::isfinite(left[i])) left[i] = 0.0f;
+    if (stereo) for (int i = 0; i < numSamples; ++i) if (!std::isfinite(right[i])) right[i] = 0.0f;
     if (soloReq_ >= 0 || soloBand_ >= 0) soloBegin();
     const bool solo = soloBand_ >= 0;
     if (agDirty_) {
@@ -922,8 +926,10 @@ void Processor::process(float* left, float* right, int numSamples) {
             for (int i = 0; i < n; ++i) { inL_[size_t(i)] = bufL_[size_t(i)]; inR_[size_t(i)] = bufR_[size_t(i)]; }
         if (detSc)   // side chain: a missing input is silence
             for (int i = 0; i < n; ++i) {
-                scL_[size_t(i)] = scInL_ ? double(scInL_[pos + i]) : 0.0;
-                scR_[size_t(i)] = scInR_ ? double(scInR_[pos + i]) : scL_[size_t(i)];
+                const float a = scInL_ ? scInL_[pos + i] : 0.0f;
+                scL_[size_t(i)] = std::isfinite(a) ? double(a) : 0.0;
+                const float c = scInR_ ? scInR_[pos + i] : a;
+                scR_[size_t(i)] = std::isfinite(c) ? double(c) : 0.0;
             }
         if (detMs)
             for (int i = 0; i < n; ++i) {
@@ -1052,6 +1058,16 @@ void Processor::process(float* left, float* right, int numSamples) {
             left[pos + i] = float(bufL_[size_t(i)] * og);
             if (stereo) right[pos + i] = float(bufR_[size_t(i)] * og);
         }
+    }
+    // a filter that overflowed (gains stacked beyond the range of the numbers) starts again from empty memory, with the
+    // block silent, instead of staying broken
+    bool finite = true;
+    for (int i = 0; i < numSamples; ++i) finite &= std::isfinite(left[i]);
+    if (stereo) for (int i = 0; i < numSamples; ++i) finite &= std::isfinite(right[i]);
+    if (!finite) {
+        reset();
+        for (int i = 0; i < numSamples; ++i) left[i] = 0.0f;
+        if (stereo) for (int i = 0; i < numSamples; ++i) right[i] = 0.0f;
     }
 }
 

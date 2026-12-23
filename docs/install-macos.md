@@ -2,7 +2,7 @@
 
 No administrator rights needed. One download works on every Mac: the plug-in is a universal build.
 
-1. Download and unzip `Kern-Q-1.0.0-macOS.zip`.
+1. Download and unzip `Kern-Q-1.0.1-macOS.zip`.
 2. Quit your DAW.
 3. In Finder choose **Go → Go to Folder…** (Shift+Cmd+G), paste the path and copy the file there:
 
