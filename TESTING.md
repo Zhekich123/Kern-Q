@@ -120,8 +120,14 @@ own process under `caffeinate -dims`.
 **Real time, macOS.** Planned for 12 hours, started 2026-12-23 16:41. After 5 h 35 min (335 minutes of audio,
 7.5 million blocks) the machine lost power and restarted, which ended the run and the script meant to restart it.
 Up to that point: 0 non-finite output blocks, no crash; process memory 27.5 MB after 5 minutes, 26.7 MB after
-30 minutes, 30.1 MB at the end. The slow memory rise was traced (below). A new 12-hour real-time run was started on
-2026-12-24; its result will be added here.
+30 minutes, 30.1 MB at the end. The slow memory rise was traced (below).
+
+**Real time, macOS, second run** (version 1.0.1, the plug-in code that 1.0.2 also ships): started 2026-12-24 12:18,
+ended 2026-12-25 00:18, the full 12 hours (720 minutes of audio, 16.2 million blocks), one attempt, no restart.
+0 non-finite output blocks, no crash, 0 failed checks. Memory in use by the heap 13.75 MB in the first log line and
+13.69 MB in the last (13.66 to 13.75 MB over the whole run); process memory 43.6 MB after 10 minutes and 33.0 MB at
+the end. Mean processing time per hour follows the settings of that hour (88 to 326 µs per block at `nice -n 15` on a
+shared machine).
 
 **Real time, Linux** (GitHub Actions, a job ends at 6 hours): 5 h 30 min, 7.4 million blocks, 0 non-finite blocks,
 process memory 19.4 MB after 5 minutes and 19.6 MB from the first hour to the end.
