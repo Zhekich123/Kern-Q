@@ -447,7 +447,9 @@ int modeLife(Host& h, const juce::StringArray& a) {
 }
 
 // ---------------------------------------------------------------- state
-int modeState(Host& h, const juce::StringArray&) {
+int g_stateBlocks = 200;  // audio blocks played after each loaded state (--blocks-per-state; fewer under sanitizers)
+int modeState(Host& h, const juce::StringArray& a) {
+    g_stateBlocks = std::max(1, arg(a, "--blocks-per-state", "200").getIntValue());
     std::mt19937 rng(5);
     auto p = h.make(48000, 256);
     if (!p) return 2;
@@ -465,7 +467,7 @@ int modeState(Host& h, const juce::StringArray&) {
         bool inRange = true;
         for (auto* q : p->getParameters()) { const float v = q->getValue(); inRange &= std::isfinite(v) && v >= 0 && v <= 1; }
         bool fin = true;
-        for (int b = 0; b < 200; ++b) { bool f = true; r.process(256, [&](int, int) { return N(rng); }, &f); fin &= f; }
+        for (int b = 0; b < g_stateBlocks; ++b) { bool f = true; r.process(256, [&](int, int) { return N(rng); }, &f); fin &= f; }
         check(inRange, what + ": parameters out of range");
         check(fin, what + ": non-finite output");
         ++cases;

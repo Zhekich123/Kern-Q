@@ -159,7 +159,7 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:suppressions=${{ github.workspace }}/tools/tsan.supp:print_suppressions=1
-        run: xvfb-run -a build/tools/plugstress/plugstress_artefacts/RelWithDebInfo/plugstress --plugin build/deq/deq_artefacts/RelWithDebInfo/VST3/Kern-Q.vst3 state
+        run: xvfb-run -a build/tools/plugstress/plugstress_artefacts/RelWithDebInfo/plugstress --plugin build/deq/deq_artefacts/RelWithDebInfo/VST3/Kern-Q.vst3 --blocks-per-state 20 state
       - name: pluginval (strictness 10) on the instrumented plug-in
         if: matrix.san == 'address-undefined'
         env:
