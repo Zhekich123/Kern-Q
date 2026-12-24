@@ -44,11 +44,11 @@ Version **1.0.1** · VST3, AU and CLAP · macOS 11+ (Apple Silicon and Intel) ·
 
 | System | Guide | Download |
 |---|---|---|
-| macOS 11+ (Apple Silicon and Intel) | [docs/install-macos.md](docs/install-macos.md) | **[⬇ Kern-Q-1.0.1-macOS.zip](../../releases/download/v1.0.1/Kern-Q-1.0.1-macOS.zip)** |
-| Linux x86_64 | [docs/install-linux.md](docs/install-linux.md) | **[⬇ Kern-Q-1.0.1-Linux-x86_64.zip](../../releases/download/v1.0.1/Kern-Q-1.0.1-Linux-x86_64.zip)** |
+| macOS 11+ (Apple Silicon and Intel) | [docs/install-macos.md](docs/install-macos.md) | **[⬇ Kern-Q-1.0.1-macOS.zip](https://github.com/Zhekich123/Kern-Q/releases/download/v1.0.1/Kern-Q-1.0.1-macOS.zip)** |
+| Linux x86_64 | [docs/install-linux.md](docs/install-linux.md) | **[⬇ Kern-Q-1.0.1-Linux-x86_64.zip](https://github.com/Zhekich123/Kern-Q/releases/download/v1.0.1/Kern-Q-1.0.1-Linux-x86_64.zip)** |
 | Windows 10/11 x64 | — | coming soon |
 
-All versions and checksums: the [Releases](../../releases) page. What was tested before release, and how: [TESTING.md](TESTING.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+All versions and checksums: the [Releases](https://github.com/Zhekich123/Kern-Q/releases) page. What was tested before release, and how: [TESTING.md](TESTING.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 Mac in short: copy `Kern-Q.component`, `Kern-Q.vst3` and `Kern-Q.clap` into the folders listed in the guide, then
 remove the quarantine flag. In your DAW: **Kernlab → Kern-Q**.
