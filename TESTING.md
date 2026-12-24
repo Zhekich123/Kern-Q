@@ -6,6 +6,12 @@ Linux: the zip built by GitHub Actions) — except the sanitizer runs, which nee
 code. The checksums of the attached files are in `SHA256SUMS` on the release page. The tools are in this repository
 (`tools/plugstress`, `tools/rtguard`), so every check can be repeated.
 
+## 1.0.2 (2026-12-24)
+
+1.0.2 changes only where a shelf node is drawn. Checked on the release build (macOS, universal): core tests 47 cases,
+all pass; pluginval strictness 10 (with the editor): pass; the output is identical to 1.0.1 (largest sample
+difference 0.0). The full checks below were run on 1.0.1; the audio code is the same.
+
 ## Why 1.0.1
 
 The same checks run on 1.0.0 found three faults, all fixed in 1.0.1 (details in [CHANGELOG.md](CHANGELOG.md)):

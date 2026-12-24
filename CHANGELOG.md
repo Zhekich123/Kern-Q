@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.2 — 2026-12-24
+
+Display fix. The sound is unchanged: every test render of 1.0.1 is reproduced exactly.
+
+Fixed:
+- The node of a Low Shelf or High Shelf band now sits on its curve at the shelf frequency, half way to the shelf gain,
+  instead of floating at the full gain beside the curve. Dragging the node keeps it under the pointer; the end mark of
+  a dynamic shelf follows the same rule.
+
 ## 1.0.1 — 2026-12-24
 
 Reliability update. The sound is unchanged: every test render of 1.0.0 is reproduced exactly.

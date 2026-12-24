@@ -218,11 +218,13 @@ bool EqDisplay::hasRangeMark (int b) const
     return p.used && p.enabled && p.dyn.enabled && hasGain (p.shape);
 }
 
+static bool isShelf (deq::Shape s) { return s == deq::Shape::LowShelf || s == deq::Shape::HighShelf; }
+
 juce::Point<float> EqDisplay::rangeMarkPos (int b) const
 {
     const auto p = proc.readBand (b);
     const auto n = nodePos (b);
-    const double end = juce::jlimit (-30.0, 30.0, p.gain + p.dyn.range);
+    const double end = juce::jlimit (-30.0, 30.0, p.gain + p.dyn.range) * (isShelf (p.shape) ? 0.5 : 1.0);
     float y = juce::jlimit (kScaleTop - 20.0f, kScaleBottom, yOf (end));
     constexpr float clear = 22.0f;  // never under the node itself
     if (std::abs (y - n.y) < clear) y = n.y + (p.dyn.range > 0.0 ? -clear : clear);
@@ -246,7 +248,9 @@ bool EqDisplay::hasGain (deq::Shape s) const
 juce::Point<float> EqDisplay::nodePos (int b) const
 {
     const auto p = proc.readBand (b);
-    return { xOf (p.freq), yOf (hasGain (p.shape) ? juce::jlimit (-dbRange, dbRange, p.gain) : 0.0) };
+    // a shelf node sits on its curve at the shelf frequency, half way to the shelf gain (as on the reference)
+    const double k = isShelf (p.shape) ? 0.5 : 1.0;
+    return { xOf (p.freq), yOf (hasGain (p.shape) ? juce::jlimit (-dbRange, dbRange, k * p.gain) : 0.0) };
 }
 
 int EqDisplay::hitNode (juce::Point<float> pt) const
@@ -529,7 +533,7 @@ void EqDisplay::mouseDrag (const juce::MouseEvent& e)
     setParam (dragging, "freq", (float) juce::jlimit (kFmin, kFmax, fOf (e.position.x)));
     if (hasGain (p.shape))
     {
-        dragDb = juce::jlimit (-30.0, 30.0, dragDb + step);
+        dragDb = juce::jlimit (-30.0, 30.0, dragDb + (isShelf (p.shape) ? 2.0 : 1.0) * step);  // a shelf node shows half its gain
         setParam (dragging, "gain", (float) dragDb);
     }
 }
