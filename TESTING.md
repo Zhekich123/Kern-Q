@@ -1,8 +1,9 @@
 # Testing — Kern-Q 1.0.1
 
 What was checked before release 1.0.1, on which systems, and the results. Every check was run on the **release
-archives as published** (downloaded from the release page; GitHub and the mirror carry byte-identical files), except
-the sanitizer runs, which need their own builds of the same commit. The tools are in this repository
+archives** — the same files that are attached to the release (macOS: the zip built and signed on the test machine;
+Linux: the zip built by GitHub Actions) — except the sanitizer runs, which need their own builds of the same plug-in
+code. The checksums of the attached files are in `SHA256SUMS` on the release page. The tools are in this repository
 (`tools/plugstress`, `tools/rtguard`), so every check can be repeated.
 
 ## Why 1.0.1
@@ -35,13 +36,14 @@ The same checks run on 1.0.0 found three faults, all fixed in 1.0.1 (details in 
 | auval, release AU | pass | — |
 | Audio thread: allocations, locks, system calls | 0 | 0 |
 | AddressSanitizer + UndefinedBehaviorSanitizer | no reports | no reports |
-| ThreadSanitizer | no reports | no reports in Kern-Q (one JUCE framework report, see below) |
+| ThreadSanitizer | no reports | tests and fuzzing: no reports in Kern-Q (one JUCE framework report, see below); lifecycle and states: incomplete, see below |
 | Fuzzing | pass | pass |
 | Sample rate, buffer size and side-chain changes | pass | pass |
 | Editor opened and closed 400 times, rescaled | pass | pass |
 | 50 instances | pass | pass |
 | Damaged, empty, old and future states | pass | pass |
-| Long run with automation | 12 h: SOAK_MAC | 5.5 h: SOAK_LINUX |
+| Long run with automation (real time) | 5 h 35 min, then cut off by a power loss: no failure | 5 h 30 min: no failure, memory flat |
+| Long run with automation (accelerated, 12 h of audio, with and without the editor) | no failure, memory and processing time flat | — |
 | Install by the guide, found and opened by a host | pass | pass |
 
 ### Audio thread
@@ -61,11 +63,26 @@ The same commit built with `-fsanitize=address,undefined` and with `-fsanitize=t
 clang 21), host and plug-in both instrumented: unit tests, `plugstress fuzz`, `life` and `state`, and pluginval at
 strictness 10 (macOS: ASan, UBSan and TSan; Linux: ASan and UBSan). No reports from Kern-Q's code.
 
+ThreadSanitizer on Linux is incomplete. Unit tests and fuzzing passed with no reports in every run. The lifecycle check
+passed once (shortened, see below); in two other runs it stopped making progress under ThreadSanitizer and was ended by
+GitHub's 60-minute step limit, the first time right after a ThreadSanitizer internal error (its lock table overflowed,
+see below). The state check did not finish within that limit, and pluginval was not run under ThreadSanitizer on Linux.
+The same lifecycle and state checks, at full length, finished with no reports under ThreadSanitizer on macOS, and
+without sanitizers on Linux.
+
+Sanitized code runs many times slower, so on Linux the lifecycle and state checks under the sanitizers are shorter
+than the release-build runs: 100 rate and buffer changes, 40 editor openings, 3 s of audio per instance, and 20 audio
+blocks after each of the 776 states. The full-length runs were made on the release builds and, on macOS, under the
+sanitizers too. AddressSanitizer keeps freed memory in quarantine, so the process-size check is off under it; leaks
+are checked by LeakSanitizer at exit.
+
 ThreadSanitizer on Linux reports one "destroy of a locked mutex" inside JUCE's `MessageManager::Lock` when the plug-in
 is released: when the calling thread already holds the message manager, the lock object returns without marking
 itself acquired and is destroyed with its own entry mutex still locked. That mutex belongs to the one short-lived lock
 object, so no thread can wait on it and nothing follows from it. It is suppressed by name in `tools/tsan.supp`;
-every other report would still stop the run.
+every other report would still stop the run. Because those lock objects stay marked as held, hundreds of plug-in
+releases and editor openings exceed the 128 held locks ThreadSanitizer's lock-order checker can track; for the
+lifecycle check on Linux that checker (`detect_deadlocks`) is off, while race detection stays on.
 
 ### Fuzzing
 `plugstress fuzz`, 30 minutes of audio on macOS and 15 on Linux, blocks of 1 to 512 samples: random and extreme values
@@ -92,7 +109,32 @@ no crash, every parameter inside its range, finite output. A good state then loa
 `plugstress soak`, at real-time pace: 48 kHz, 128-sample blocks, side chain on, editor open, slow sweeps of several
 parameters every block, a parameter jump about every 2 s and a new set of bands every 5 minutes. A log line every
 5 minutes: time, memory, average and worst time per block, load, non-finite blocks. On macOS the run was started as its
-own process under `caffeinate -dims`, restarted if it was ever cut short. SOAK_DETAILS
+own process under `caffeinate -dims`.
+
+**Real time, macOS.** Planned for 12 hours, started 2026-12-23 16:41. After 5 h 35 min (335 minutes of audio,
+7.5 million blocks) the machine lost power and restarted, which ended the run and the script meant to restart it.
+Up to that point: 0 non-finite output blocks, no crash; process memory 27.5 MB after 5 minutes, 26.7 MB after
+30 minutes, 30.1 MB at the end. The slow memory rise was traced (below). A new 12-hour real-time run was started on
+2026-12-24; its result will be added here.
+
+**Real time, Linux** (GitHub Actions, a job ends at 6 hours): 5 h 30 min, 7.4 million blocks, 0 non-finite blocks,
+process memory 19.4 MB after 5 minutes and 19.6 MB from the first hour to the end.
+
+**Accelerated, macOS.** The same run without waiting between blocks: 12 hours of audio in about 40 minutes, once with
+the editor open and once without. The 12 sets of bands repeat every hour, so the first and the last hour can be
+compared like for like. Memory in use by the heap (from the allocator, not the process size): 6.04 → 6.04 MB without
+the editor and 13.74 → 13.67 MB with it; process memory 20.8 → 21.1 MB and 43.4 → 43.5 MB; 0 non-finite blocks. Mean
+processing time per hour follows the settings of that hour and is the same in the first and the last hour (57.4 and
+57.4 µs per block with the editor). `leaks` at exit finds no leaks.
+
+The memory rise in the real-time macOS run came from the test host, not the plug-in: a snapshot comparison showed
+the only growing allocation was JUCE's message queue, which the host emptied only while repainting the editor. The
+host now runs its message loop as a DAW does (the accelerated runs above use it), and memory stays flat.
+
+Processing time depends on the set of bands: a run of 24 dynamic high-order bands costs much more than a few static
+bells. Average load in the real-time runs ranged from 0.3 % to 19 % of real time per 5-minute set on the M4. Worst
+single blocks include the low priority the run had on a shared machine (`nice -n 15`); they are a stability record,
+not a benchmark.
 
 ### Install on a clean system
 macOS: a fresh home folder; the archive marked with the quarantine flag the way a browser marks downloads; the steps
@@ -106,7 +148,11 @@ Linux: a fresh Ubuntu runner; the steps of [docs/install-linux.md](docs/install-
 - Windows (no build yet).
 - Hosts were not driven by hand for this release; the host checks are pluginval, auval and `plugstress`, which loads
   the plug-in through JUCE's VST3 and AU hosting code, as many DAWs do.
-- ThreadSanitizer was run with pluginval on macOS only.
+- ThreadSanitizer: on Linux only the unit tests, fuzzing and one shortened lifecycle run completed (see Sanitizers);
+  pluginval under ThreadSanitizer ran on macOS only.
+- The real-time long run lasted 5 h 30 min on Linux and 5 h 35 min on macOS, not 12 hours; 12 hours of audio were
+  covered by the accelerated runs. A new 12-hour real-time run on macOS was started after release; its result will be
+  added here.
 
 ## Repeating the checks
 ```
