@@ -10,7 +10,7 @@ on:
     tags: ['v*']
 
 env:
-  V: 1.0.1
+  V: 1.0.2
 
 jobs:
   linux:
