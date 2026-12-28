@@ -84,7 +84,7 @@ jobs:
 
   daw-mac:
     # projects made and rendered in REAPER on macOS with the released macOS build
-    runs-on: macos-latest
+    runs-on: macos-15-intel   # more free machines than Apple Silicon; the plug-in is universal
     steps:
       - uses: actions/checkout@v4
       - name: REAPER and the released plug-in
