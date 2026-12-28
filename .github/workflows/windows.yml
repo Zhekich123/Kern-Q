@@ -83,7 +83,8 @@ jobs:
       - name: REAPER and the released plug-in
         run: |
           curl -sfL -o r.dmg https://www.reaper.fm/files/7.x/reaper${REAPER_V}_universal.dmg
-          yes | hdiutil attach -nobrowse -mountpoint /tmp/reaper r.dmg > /dev/null && cp -R /tmp/reaper/REAPER.app "$HOME/"
+          (set +o pipefail; yes | PAGER=cat hdiutil attach -nobrowse -mountpoint /tmp/reaper r.dmg > /dev/null)
+          cp -R /tmp/reaper/REAPER*.app "$HOME/REAPER.app"
           curl -sfLO $REPO_RELEASE/$NAME-$V-macOS.zip && unzip -q $NAME-$V-macOS.zip -d mac
           mkdir -p ~/Library/Audio/Plug-Ins/VST3 ~/Library/Audio/Plug-Ins/CLAP
           cp -R "$(find mac -name $NAME.vst3 | head -1)" ~/Library/Audio/Plug-Ins/VST3/ && cp -R "$(find mac -name $NAME.clap | head -1)" ~/Library/Audio/Plug-Ins/CLAP/
