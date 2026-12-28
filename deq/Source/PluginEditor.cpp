@@ -1555,7 +1555,12 @@ KernqEditor::KernqEditor (KernqAudioProcessor& p) : AudioProcessorEditor (&p), p
     aAuto = std::make_unique<BA> (proc.apvts, "autoGain", autoGain);
     sendLookAndFeelChange();  // the sliders were made before they joined the window: give them our value boxes
     // freely resizable, same proportions: everything is laid out once at the design size and scaled as a whole
-    const float sc = juce::jlimit (0.6f, 2.0f, proc.uiScale.load());  // read first: setting the limits resizes the window
+    float sc = juce::jlimit (0.6f, 2.0f, proc.uiScale.load());  // read first: setting the limits resizes the window
+   #if JUCE_WINDOWS
+    // a small screen or a large display scale: open no larger than fits together with the title and tool bars of the host
+    if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        sc = juce::jlimit (0.6f, sc, juce::jmin ((float) (d->userArea.getHeight() - 110) / kH, (float) (d->userArea.getWidth() - 40) / kW));
+   #endif
     root.setSize (kW, kH);
     layoutRoot();
     setSize (juce::roundToInt (kW * sc), juce::roundToInt (kH * sc));

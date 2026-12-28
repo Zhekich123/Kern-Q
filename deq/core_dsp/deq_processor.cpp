@@ -64,11 +64,13 @@ void Processor::prepare(double sampleRate) {
 void Processor::setOutputGain(double dB) {
     if (dB == outDb_) return;
     outDb_ = dB;
+    if (fresh_) { outAmp_.snap(std::pow(10.0, dB / 20.0)); return; }  // nothing heard yet (a project just loaded): no ramp
     outAmp_.retarget(std::pow(10.0, dB / 20.0), 0.150 * fs_);  // always 150 ms
 }
 
 void Processor::setGainScale(double percent) {
     if (percent == scalePct_) return;
+    if (fresh_) { scale_.snap(percent); scalePct_ = percent; agDirty_ = true; return; }
     evalRamp(scale_);
     scale_.retarget(percent, 0.3 * (percent - scale_.value), fs_);
     scalePct_ = percent;

@@ -115,12 +115,30 @@ TEST_CASE("output level ramps linearly in amplitude over 150 ms", "[processor]")
     Processor p; p.prepare(48000);
     const int n = 9600;
     std::vector<float> l(size_t(n), 0.5f), r(size_t(n), 0.5f);
+    std::vector<float> w(64, 0.f), w2(64, 0.f);
+    p.process(w.data(), w2.data(), 64);   // already playing: the level moves (before the first sound it is simply set, see below)
     p.setOutputGain(-6.0206);
     p.process(l.data(), r.data(), n);
     CHECK(std::abs(l[0] - 0.5f * (1 - 0.5f / 7200)) < 1e-6);
     CHECK(std::abs(l[3599] - 0.375f) < 1e-5);    // half way
     CHECK(std::abs(l[7199] - 0.25f) < 1e-5);     // done after 7200 samples
     CHECK(std::abs(l[9000] - 0.25f) < 1e-6);
+}
+
+TEST_CASE("levels set before the first sound apply from the first sample", "[processor]") {
+    // a project just loaded: prepare, then the saved levels, then sound; no glide from the defaults
+    BandParams b; b.used = true; b.shape = Shape::Bell; b.freq = 1000; b.gain = 6;
+    auto run = [&](bool warm) {
+        Processor p; p.prepare(48000);
+        auto set = [&] { p.setBand(0, b); p.setOutputGain(-12.0); p.setGainScale(50.0); };
+        if (warm) { std::vector<float> z(64, 0.f), z2(64, 0.f); set(); p.process(z.data(), z2.data(), 64); p.prepare(48000); }
+        auto l = noise(24000, 5), r = noise(24000, 6);
+        set(); p.process(l.data(), r.data(), 24000);
+        return l;
+    };
+    const auto cold = run(false), known = run(true);
+    double d = 0; for (size_t i = 0; i < cold.size(); ++i) d = std::max(d, double(std::abs(cold[i] - known[i])));
+    CHECK(d == 0.0);
 }
 
 TEST_CASE("process does not allocate", "[processor][realtime]") {

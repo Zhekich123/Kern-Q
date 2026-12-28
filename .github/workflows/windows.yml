@@ -10,10 +10,9 @@ on:
     branches: ['windows-beta']
 
 env:
-  V: 1.0.2
+  V: 1.0.3
   NAME: Kern-Q
   T: deq
-  REPO_RELEASE: https://github.com/Zhekich123/Kern-Q/releases/download/v1.0.2
   REAPER_V: 786
 
 defaults:
@@ -83,20 +82,25 @@ jobs:
         with: { name: windows-validate, path: '*.log', retention-days: 30 }
 
   daw-mac:
-    # projects made and rendered in REAPER on macOS with the released macOS build
+    # projects made and rendered in REAPER on macOS with a macOS build of the same source
     # two kinds of machines, as either may have none free
     strategy: { fail-fast: false, matrix: { os: [macos-15, macos-14] } }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: REAPER and the released plug-in
+        with:
+          submodules: recursive
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+          cmake --build build --target ${T}_VST3 ${T}_CLAP -j "$(sysctl -n hw.ncpu)"
+      - name: REAPER and the plug-in
         run: |
           curl -sfL -o r.dmg https://www.reaper.fm/files/7.x/reaper${REAPER_V}_universal.dmg
           (set +o pipefail; yes | PAGER=cat hdiutil attach -nobrowse -mountpoint /tmp/reaper r.dmg > /dev/null)
           cp -R /tmp/reaper/REAPER*.app "$HOME/REAPER.app"
-          curl -sfLO $REPO_RELEASE/$NAME-$V-macOS.zip && unzip -q $NAME-$V-macOS.zip -d mac
           mkdir -p ~/Library/Audio/Plug-Ins/VST3 ~/Library/Audio/Plug-Ins/CLAP
-          cp -R "$(find mac -name $NAME.vst3 | head -1)" ~/Library/Audio/Plug-Ins/VST3/ && cp -R "$(find mac -name $NAME.clap | head -1)" ~/Library/Audio/Plug-Ins/CLAP/
+          cp -R "build/$T/${T}_artefacts/Release/VST3/$NAME.vst3" ~/Library/Audio/Plug-Ins/VST3/ && cp -R "build/$T/${T}_artefacts/Release/CLAP/$NAME.clap" ~/Library/Audio/Plug-Ins/CLAP/
           python3 -m venv v && v/bin/pip -q install numpy && mkdir -p proj && v/bin/python tools/dawcheck/signal.py proj/in.wav
           echo "REAPER=$HOME/REAPER.app/Contents/MacOS/REAPER" >> $GITHUB_ENV; echo "CFG=$PWD/cfg" >> $GITHUB_ENV; echo "WAV=$PWD/proj/in.wav" >> $GITHUB_ENV
       - name: Create and render
