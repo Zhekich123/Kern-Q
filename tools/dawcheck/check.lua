@@ -7,7 +7,8 @@
 --   DAW_LOG   the plug-in found and every parameter that differs from 0, for comparison
 local mode, out = os.getenv("DAW_MODE"), os.getenv("DAW_OUT")
 local log = io.open(os.getenv("DAW_LOG"), "w")
-local function quit() log:close(); reaper.Main_OnCommand(40004, 0) end
+-- the program is closed by run.sh when this file appears: its own exit may stop at a question about saving
+local function quit() log:close(); io.open(os.getenv("DAW_LOG") .. ".done", "w"):close() end
 local function fail(s) log:write("FAIL ", s, "\n"); quit() end
 
 local function dump(tr)

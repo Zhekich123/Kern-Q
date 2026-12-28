@@ -84,7 +84,9 @@ jobs:
 
   daw-mac:
     # projects made and rendered in REAPER on macOS with the released macOS build
-    runs-on: macos-15
+    # two kinds of machines, as either may have none free; the plug-in is universal
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-15-intel] } }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: REAPER and the released plug-in
@@ -106,7 +108,7 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: daw-mac, path: "proj\nshots", retention-days: 30 }
+        with: { name: "daw-mac-${{ matrix.os }}", path: "proj\nshots", retention-days: 30 }
 
   daw-windows:
     needs: [build, daw-mac]
@@ -117,14 +119,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: windows-package }
       - uses: actions/download-artifact@v4
-        with: { name: daw-mac, path: mac }
+        continue-on-error: true   # without it only the comparison with macOS fails, the rest is still checked
+        with: { pattern: "daw-mac-*", path: macs }
       - name: REAPER and the plug-in, installed by the guide
         run: |
           curl -sfL -o r.exe https://www.reaper.fm/files/7.x/reaper${REAPER_V}_x64-install.exe && powershell -Command "Start-Process ./r.exe -ArgumentList '/S' -Wait"
           7z x $NAME-$V-Windows-x64.zip > /dev/null; C="/c/Program Files/Common Files"; mkdir -p "$C/VST3" "$C/CLAP"
           cp -r $NAME-$V-Windows-x64/$NAME.vst3 "$C/VST3/" && cp $NAME-$V-Windows-x64/$NAME.clap "$C/CLAP/"
           python -m pip -q install numpy
-          mkdir -p proj; cp -r mac/proj/* proj/ 2>/dev/null || cp -r mac/* proj/; mv proj/out proj/macout; ls -R proj
+          mkdir -p proj; python tools/dawcheck/signal.py proj/in.wav
+          for m in macos-15 macos-15-intel; do   # the first machine that made both renders
+            w=$(find macs/daw-mac-$m -name mac_CLAP.wav 2>/dev/null | head -1); [ -n "$w" ] || continue
+            echo "macOS side: $m"; d=$(dirname "$(dirname "$w")"); cmp "$d/in.wav" proj/in.wav; cp "$d"/mac_* proj/; cp -r "$d/out" proj/macout; break
+          done; ls -R proj
           echo "REAPER=C:/Program Files/REAPER (x64)/reaper.exe" >> $GITHUB_ENV; echo "CFG=cfg" >> $GITHUB_ENV; echo "WAV=proj/in.wav" >> $GITHUB_ENV
       - name: Open the Mac project, render, compare with the Mac render
         run: |
