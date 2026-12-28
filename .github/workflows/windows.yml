@@ -44,9 +44,12 @@ jobs:
         with: { name: windows-checks, path: checks/, retention-days: 7 }
       - name: Tests (including the golden renders)
         run: ./build/$T/Release/${T}_tests.exe 2>&1 | tee tests.txt; exit ${PIPESTATUS[0]}
+      - name: Distance from the golden renders
+        if: always()
+        run: ./build/$T/Release/${T}_tests.exe -s > values.txt 2>&1; python tools/golden_values.py values.txt | tee golden.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: windows-tests, path: tests.txt, retention-days: 30 }
+        with: { name: windows-tests, path: "tests.txt\ngolden.txt", retention-days: 30 }
 
   validate:
     needs: build
