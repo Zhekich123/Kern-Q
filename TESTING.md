@@ -6,6 +6,28 @@ Linux: the zip built by GitHub Actions) — except the sanitizer runs, which nee
 code. The checksums of the attached files are in `SHA256SUMS` on the release page. The tools are in this repository
 (`tools/plugstress`, `tools/rtguard`), so every check can be repeated.
 
+## 1.0.3 (2026-12-28)
+
+1.0.3 adds the Windows build and makes the saved Output and Gain Scale apply from the first sample after loading.
+
+| Check | macOS (Apple M4) | Linux (GitHub Actions) | Windows Server 2025 (GitHub Actions) |
+|---|---|---|---|
+| Core tests (48 test cases, 131 434 checks, including the golden renders) | pass | pass | pass |
+| pluginval, strictness 10, with the editor | pass | pass | pass |
+| Fuzzing, editor opened and closed 400 times, 50 instances, damaged states | pass | pass | pass |
+| AddressSanitizer + UndefinedBehaviorSanitizer | not repeated | no reports | not run |
+| MSVC runtime inside the plug-in, nothing else to install | - | - | checked |
+
+In a real DAW (REAPER 7.8, VST3 and CLAP): a project made on macOS and rendered on Windows differs from the macOS render
+by -140.9 dB (energy, relative to the signal); a project saved on Windows, opened again and rendered again is
+sample-identical, with every parameter the same. The window was checked at display scales of 100, 125 and 150 %.
+
+Golden renders on Windows, with the same tolerances as before: the current models are within -121 dB; one group of early,
+superseded band-pass models (up to 11, never released) is at -44 dB, its long-standing tolerance outside macOS is -30 dB.
+
+The Windows build has been tried on few real computers so far, which is why it is called a beta. The long real-time runs
+below were made with 1.0.1 and were not repeated on macOS.
+
 ## 1.0.2 (2026-12-24)
 
 1.0.2 changes only where a shelf node is drawn. Checked on the release build (macOS, universal): core tests 47 cases,

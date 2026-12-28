@@ -223,6 +223,7 @@ public:
     ~KernqEditor() override;
     void paint (juce::Graphics&) override;
     void resized() override;
+    void parentHierarchyChanged() override;
     void selectBandForSnapshot (int b) { selectBand (b); }
     void listenForSnapshot (int b) { display.listenForSnapshot (b); }
     void tickForSnapshot() { display.tick(); timerCallback(); }

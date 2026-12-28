@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.3 — 2026-12-28
+
+Added:
+- Windows 10/11 x64 (beta): VST3 and CLAP, nothing else to install. Please report problems in
+  [Issues](https://github.com/Zhekich123/Kern-Q/issues).
+
+Fixed:
+- After a project was loaded, Output and Gain Scale could glide from their defaults to the saved values during the first
+  moments of playback or of a render (Output: 0.15 s). The saved values now apply from the first sample. Everything
+  after that moment sounds exactly as in 1.0.2, and moving the knobs is as smooth as before.
+
 ## 1.0.2 — 2026-12-24
 
 Display fix. The sound is unchanged: every test render of 1.0.1 is reproduced exactly.
