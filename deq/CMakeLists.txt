@@ -7,7 +7,7 @@ target_link_libraries(deq_core PRIVATE ac_compile_options)
 
 if(AC_BUILD_TESTS)
     add_executable(deq_tests tests/test_design.cpp tests/test_processor.cpp tests/alloc_guard.cpp)
-    target_compile_definitions(deq_tests PRIVATE DEQ_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/golden")
+    target_compile_definitions(deq_tests PRIVATE DEQ_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/golden" _USE_MATH_DEFINES)
     target_link_libraries(deq_tests PRIVATE deq_core Catch2::Catch2WithMain ac_compile_options)
     add_test(NAME deq_tests COMMAND deq_tests)
     add_executable(deq_design_dump tools/design_dump.cpp)

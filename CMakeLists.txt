@@ -4,6 +4,9 @@ if(APPLE)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "universal binary")
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "minimum macOS version")
 endif()
+# Windows: the MSVC runtime inside the plug-in (no Visual C++ redistributable needed), in the libraries too
+set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 project(Kernlab VERSION 1.0.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -36,5 +39,7 @@ endif()
 add_subdirectory(deq)
 if(AC_BUILD_PLUGINS AND KERNQ_BUILD_CHECKS)
     add_subdirectory(tools/plugstress)
-    add_subdirectory(tools/rtguard)
+    if(NOT WIN32)   # a preloaded library, macOS and Linux only
+        add_subdirectory(tools/rtguard)
+    endif()
 endif()

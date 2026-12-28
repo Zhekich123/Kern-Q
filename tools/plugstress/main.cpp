@@ -22,7 +22,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#if ! defined(_WIN32)
 #include <dlfcn.h>
+#endif
 #include <iostream>
 #include <map>
 #include <random>
@@ -30,6 +32,10 @@
 #if defined(__APPLE__)
 #include <mach/mach.h>
 #include <malloc/malloc.h>
+#elif defined(_WIN32)
+#define NOMINMAX
+#include <windows.h>
+#include <psapi.h>
 #else
 #include <malloc.h>
 #endif
@@ -42,12 +48,14 @@ void (*g_filter)(const char*) = nullptr;
 void (*g_reset)() = nullptr;
 void (*g_scope)(const char*) = nullptr;
 void loadGuard() {
+#if ! defined(_WIN32)   // the guard library is preloaded: macOS and Linux only
     g_enter = (Fn) dlsym(RTLD_DEFAULT, "rtguard_enter");
     g_leave = (Fn) dlsym(RTLD_DEFAULT, "rtguard_leave");
     g_report = (long (*)(FILE*)) dlsym(RTLD_DEFAULT, "rtguard_report");
     g_filter = (void (*)(const char*)) dlsym(RTLD_DEFAULT, "rtguard_set_filter");
     g_reset = (void (*)()) dlsym(RTLD_DEFAULT, "rtguard_reset");
     g_scope = (void (*)(const char*)) dlsym(RTLD_DEFAULT, "rtguard_set_scope");
+#endif
 }
 struct Guard {
     Guard() { if (g_enter) g_enter(); }
@@ -69,6 +77,10 @@ double rssMb() {
     mach_task_basic_info info; mach_msg_type_number_t n = MACH_TASK_BASIC_INFO_COUNT;
     if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t) &info, &n) == KERN_SUCCESS) return info.resident_size / 1048576.0;
     return 0;
+#elif defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS_EX m{};
+    GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*) &m, sizeof m);
+    return m.WorkingSetSize / 1048576.0;
 #else
     long pages = 0, rss = 0;
     if (FILE* f = std::fopen("/proc/self/statm", "r")) { if (std::fscanf(f, "%ld %ld", &pages, &rss) != 2) rss = 0; std::fclose(f); }
@@ -82,6 +94,10 @@ double heapMb() {
     malloc_statistics_t st{};
     malloc_zone_statistics(nullptr, &st);
     return st.size_in_use / 1048576.0;
+#elif defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS_EX m{};
+    GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*) &m, sizeof m);
+    return m.PrivateUsage / 1048576.0;
 #elif defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 33)
     struct mallinfo2 mi = mallinfo2();
     return (double) mi.uordblks / 1048576.0;

@@ -1,0 +1,147 @@
+name: Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['windows-beta']
+
+env:
+  V: 1.0.2
+  NAME: Kern-Q
+  T: deq
+  REPO_RELEASE: https://github.com/Zhekich123/Kern-Q/releases/download/v1.0.2
+  REAPER_V: 786
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build (MSVC, x64, static runtime)
+        run: |
+          cmake -S . -B build -A x64 -DKERNQ_BUILD_CHECKS=ON
+          cmake --build build --config Release --parallel --target ${T}_VST3 ${T}_CLAP ${T}_tests plugstress
+      - name: Package
+        run: |
+          A=build/$T/${T}_artefacts/Release; D=$NAME-$V-Windows-x64
+          mkdir -p dist/$D && cp -r $A/VST3/$NAME.vst3 $A/CLAP/$NAME.clap LICENSE docs/install-windows.md dist/$D/
+          for f in $A/VST3/$NAME.vst3/Contents/x86_64-win/$NAME.vst3 $A/CLAP/$NAME.clap; do
+            echo "== $f"; objdump -p $f | grep 'DLL Name'
+            if objdump -p $f | grep -iE 'DLL Name.*(vcruntime|msvcp|ucrtbase|api-ms-win-crt)'; then echo "the MSVC runtime is not inside"; exit 1; fi
+          done
+          cd dist && 7z a -tzip $D.zip $D > /dev/null && sha256sum $D.zip | sed 's/ \*/  /' | tee $D.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-package, path: 'dist/*.zip*', retention-days: 30 }
+      - run: mkdir checks && cp $(find build/tools/plugstress -name plugstress.exe) checks/
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-checks, path: checks/, retention-days: 7 }
+      - name: Tests (including the golden renders)
+        run: ./build/$T/Release/${T}_tests.exe 2>&1 | tee tests.txt; exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-tests, path: tests.txt, retention-days: 30 }
+
+  validate:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: windows-package }
+      - uses: actions/download-artifact@v4
+        with: { name: windows-checks, path: checks }
+      - name: Unpack
+        run: |
+          sha256sum -c $NAME-$V-Windows-x64.zip.sha256 && 7z x $NAME-$V-Windows-x64.zip > /dev/null
+          curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip && 7z x pv.zip > /dev/null
+          echo "P=$NAME-$V-Windows-x64/$NAME.vst3" >> $GITHUB_ENV
+      - name: pluginval (strictness 10, with the window)
+        run: ./pluginval.exe --strictness-level 10 --validate-in-process --output-dir . --validate "$P" 2>&1 | tee pluginval.log; exit ${PIPESTATUS[0]}
+      - name: Fuzzing
+        run: checks/plugstress.exe --plugin "$P" --seconds 300 fuzz
+      - name: Lifecycle
+        if: always()
+        run: checks/plugstress.exe --plugin "$P" life
+      - name: States
+        if: always()
+        run: checks/plugstress.exe --plugin "$P" state
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-validate, path: '*.log', retention-days: 30 }
+
+  daw-mac:
+    # projects made and rendered in REAPER on macOS with the released macOS build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: REAPER and the released plug-in
+        run: |
+          curl -sfL -o r.dmg https://www.reaper.fm/files/7.x/reaper${REAPER_V}_universal.dmg
+          yes | hdiutil attach -nobrowse -mountpoint /tmp/reaper r.dmg > /dev/null && cp -R /tmp/reaper/REAPER.app "$HOME/"
+          curl -sfLO $REPO_RELEASE/$NAME-$V-macOS.zip && unzip -q $NAME-$V-macOS.zip -d mac
+          mkdir -p ~/Library/Audio/Plug-Ins/VST3 ~/Library/Audio/Plug-Ins/CLAP
+          cp -R "$(find mac -name $NAME.vst3 | head -1)" ~/Library/Audio/Plug-Ins/VST3/ && cp -R "$(find mac -name $NAME.clap | head -1)" ~/Library/Audio/Plug-Ins/CLAP/
+          python3 -m venv v && v/bin/pip -q install numpy && mkdir -p proj && v/bin/python tools/dawcheck/signal.py proj/in.wav
+          echo "REAPER=$HOME/REAPER.app/Contents/MacOS/REAPER" >> $GITHUB_ENV; echo "CFG=$PWD/cfg" >> $GITHUB_ENV; echo "WAV=$PWD/proj/in.wav" >> $GITHUB_ENV
+      - name: Create and render
+        run: |
+          for f in VST3 CLAP; do
+            bash tools/dawcheck/run.sh create "$f:$NAME" tools/dawcheck/settings.txt proj/mac_$f.rpp
+            bash tools/dawcheck/run.sh render proj/mac_$f.rpp
+            v/bin/python tools/dawcheck/compare.py proj/in.wav proj/out/mac_$f.wav differ "$f: the plug-in works"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: daw-mac, path: "proj\nshots", retention-days: 30 }
+
+  daw-windows:
+    needs: [build, daw-mac]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: windows-package }
+      - uses: actions/download-artifact@v4
+        with: { name: daw-mac, path: mac }
+      - name: REAPER and the plug-in, installed by the guide
+        run: |
+          curl -sfL -o r.exe https://www.reaper.fm/files/7.x/reaper${REAPER_V}_x64-install.exe && powershell -Command "Start-Process ./r.exe -ArgumentList '/S' -Wait"
+          7z x $NAME-$V-Windows-x64.zip > /dev/null; C="/c/Program Files/Common Files"; mkdir -p "$C/VST3" "$C/CLAP"
+          cp -r $NAME-$V-Windows-x64/$NAME.vst3 "$C/VST3/" && cp $NAME-$V-Windows-x64/$NAME.clap "$C/CLAP/"
+          python -m pip -q install numpy
+          mkdir -p proj; cp -r mac/proj/* proj/ 2>/dev/null || cp -r mac/* proj/; mv proj/out proj/macout; ls -R proj
+          echo "REAPER=C:/Program Files/REAPER (x64)/reaper.exe" >> $GITHUB_ENV; echo "CFG=cfg" >> $GITHUB_ENV; echo "WAV=proj/in.wav" >> $GITHUB_ENV
+      - name: Open the Mac project, render, compare with the Mac render
+        run: |
+          r=0; for f in VST3 CLAP; do
+            bash tools/dawcheck/run.sh render proj/mac_$f.rpp && python tools/dawcheck/compare.py proj/macout/mac_$f.wav proj/out/mac_$f.wav -120 "$f: Mac project, Windows - Mac" | tee -a result.txt; [ ${PIPESTATUS[0]} = 0 ] || r=1
+          done; exit $r
+      - name: New project, render, save, open again, render again
+        if: always()
+        run: |
+          r=0; t() { python tools/dawcheck/compare.py "$@" | tee -a result.txt; [ ${PIPESTATUS[0]} = 0 ] || r=1; }
+          for f in VST3 CLAP; do
+            bash tools/dawcheck/run.sh create "$f:$NAME" tools/dawcheck/settings.txt proj/win_$f.rpp && bash tools/dawcheck/run.sh render proj/win_$f.rpp || r=1
+            bash tools/dawcheck/run.sh resave proj/win_$f.rpp proj/again_$f.rpp && bash tools/dawcheck/run.sh render proj/again_$f.rpp || r=1
+            t proj/in.wav proj/out/win_$f.wav differ "$f: the plug-in works"
+            t proj/out/win_$f.wav proj/out/again_$f.wav exact "$f: saved, opened again"
+            t proj/macout/mac_$f.wav proj/out/win_$f.wav -120 "$f: Windows project - Mac"
+            if diff proj/win_$f.txt proj/again_$f.txt; then echo "$f: every parameter the same after opening again: PASSED" | tee -a result.txt; else r=1; fi
+          done; exit $r
+      - name: The window at 100, 125 and 150 %
+        if: always()
+        run: |
+          powershell -ExecutionPolicy Bypass -File tools/dawcheck/screen.ps1 -Width 1920 -Height 1080
+          r=0; for s in 100 125 150; do
+            powershell -ExecutionPolicy Bypass -File tools/dawcheck/screen.ps1 -Scale $s || r=1
+            for f in VST3 CLAP; do bash tools/dawcheck/run.sh show proj/win_$f.rpp shots/${f}_$s.png || r=1; done
+          done; exit $r
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: daw-windows, path: "proj\nshots\nresult.txt", retention-days: 30 }
