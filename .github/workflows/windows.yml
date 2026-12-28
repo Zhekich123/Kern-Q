@@ -1,5 +1,9 @@
 name: Windows
 
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: false
+
 on:
   workflow_dispatch:
   push:
@@ -106,6 +110,7 @@ jobs:
 
   daw-windows:
     needs: [build, daw-mac]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

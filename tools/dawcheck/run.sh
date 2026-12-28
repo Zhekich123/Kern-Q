@@ -4,12 +4,13 @@
 #   run.sh resave old.rpp new.rpp                         open, save as a new file
 #   run.sh render project.rpp                             offline render to out/<project>.wav next to the project
 #   run.sh show project.rpp shot.png                      open the plug-in window, take a picture of the screen
+# (no sound card is needed: the settings choose the dummy audio device)
 # REAPER = path of the program, CFG = folder for its settings, WAV = test signal
 here=$(cd "$(dirname "$0")" && pwd); case "$(uname)" in MINGW*|MSYS*) win=1; here=$(cygpath -m "$here");; esac
 abs() { local d; d=$(cd "$(dirname "$1")" && pwd); [ -n "$win" ] && d=$(cygpath -m "$d"); echo "$d/$(basename "$1")"; }
 shot() { if [ -n "$win" ]; then powershell -NoProfile -ExecutionPolicy Bypass -File "$here/screen.ps1" -Out "$1"; else screencapture -x "$1"; fi; }
-mkdir -p "$CFG"; CFG=$(abs "$CFG/reaper.ini"); LIMIT=${LIMIT:-180}
-[ -f "$CFG" ] || printf '[REAPER]\nverchk=0\nloadlastproj=0\nautosaveint=0\n[audioconfig]\nmode=4\n' > "$CFG"
+mkdir -p "$CFG"; CFG=$(abs "$CFG/reaper.ini"); LIMIT=${LIMIT:-100}
+[ -f "$CFG" ] || printf '[REAPER]\nverchk=0\nloadlastproj=0\nautosaveint=0\ncoreaudioindevnew=<none>\ncoreaudiooutdevnew=Dummy Audio\n[audioconfig]\nmode=4\ndummy_blocksize=512\ndummy_srate=48000\n' > "$CFG"
 wait_for() {   # waits for the process $1 at most LIMIT seconds
   local n=0; while kill -0 "$1" 2>/dev/null; do sleep 1; n=$((n+1)); if [ $n -ge "$LIMIT" ]; then echo "REAPER did not finish in $LIMIT s"; mkdir -p shots; shot "shots/timeout-$(date +%s).png"; kill -9 "$1"; return 1; fi; done; }
 mode=$1; export DAW_MODE=$mode
