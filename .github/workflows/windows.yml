@@ -43,7 +43,7 @@ jobs:
           cd dist && 7z a -tzip $D.zip $D > /dev/null && sha256sum $D.zip | sed 's/ \*/  /' | tee $D.zip.sha256
       - uses: actions/upload-artifact@v4
         with: { name: windows-package, path: 'dist/*.zip*', retention-days: 30 }
-      - run: mkdir checks && cp $(find build/tools/plugstress -name plugstress.exe) checks/
+      - run: mkdir checks && cp $(find build/tools/plugstress -name 'plugstress.exe' -o -name 'plugstress.map') checks/
       - uses: actions/upload-artifact@v4
         with: { name: windows-checks, path: checks/, retention-days: 7 }
       - name: Tests (including the golden renders)

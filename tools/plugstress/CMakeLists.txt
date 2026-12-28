@@ -6,3 +6,6 @@ target_link_libraries(plugstress PRIVATE juce::juce_audio_processors juce::juce_
 if(APPLE)
     target_link_libraries(plugstress PRIVATE "-framework CoreAudioKit")
 endif()
+if(MSVC)
+    target_link_options(plugstress PRIVATE /MAP)   # names for the offsets of a crash report
+endif()

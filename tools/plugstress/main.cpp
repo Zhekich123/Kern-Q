@@ -676,8 +676,37 @@ int modeSoak(Host& h, const juce::StringArray& a) {
 }
 }  // namespace
 
+#if defined(_WIN32)
+// a crash report: the code, the module and the offset of every caller (no debugger on a build machine)
+LONG WINAPI crashReport(EXCEPTION_POINTERS* e) {
+    static LONG once = 0;
+    if (InterlockedExchange(&once, 1)) return EXCEPTION_EXECUTE_HANDLER;
+    std::printf("CRASH: code %08lx, thread %lu\n", e->ExceptionRecord->ExceptionCode, GetCurrentThreadId());
+    auto where = [](DWORD64 pc) {
+        HMODULE m = nullptr; char name[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR) pc, &m)) GetModuleFileNameA(m, name, MAX_PATH);
+        const char* n = std::strrchr(name, '\\');
+        std::printf("  %s+%llx\n", n ? n + 1 : name, (unsigned long long) (pc - (DWORD64) m));
+    };
+    CONTEXT c = *e->ContextRecord;
+    for (int i = 0; i < 40 && c.Rip; ++i) {
+        where(c.Rip);
+        DWORD64 base = 0, frame = 0; void* data = nullptr;
+        if (auto* f = RtlLookupFunctionEntry(c.Rip, &base, nullptr)) RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, f, &c, &data, &frame, nullptr);
+        else { c.Rip = *(DWORD64*) c.Rsp; c.Rsp += 8; }
+    }
+    std::fflush(stdout);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+#endif
+
 int main(int argc, char** argv) {
+#if defined(_WIN32)
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // Windows has no line buffering
+    SetUnhandledExceptionFilter(crashReport);
+#else
     std::setvbuf(stdout, nullptr, _IOLBF, 0);  // a line at a time, also into a pipe (CI logs show progress)
+#endif
     juce::ScopedJuceInitialiser_GUI init;
     loadGuard();
     juce::StringArray a;
