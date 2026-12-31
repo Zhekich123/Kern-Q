@@ -54,11 +54,14 @@ public:
     double sampleRateForUi() const noexcept { return uiRate.load(); }
     // every setting of a band back to its default (used when a band is removed or created), as host gestures
     void resetBand (int band);
+    // several values of one band as one user step: one gesture for the host, and only the values that change
+    void setBandValues (int band, std::initializer_list<std::pair<const char*, float>> plain, bool restDefault);
     float dynGainDb (int band) const noexcept { return dynDb[(size_t) band].load (std::memory_order_relaxed); }
 
     // analyzer: mono rings of input (0), output (1) and side chain (2); one writer (audio), one reader (UI)
-    static constexpr int kAnRing = 1 << 14;
-    int readAnalyzer (int which, float* dst, int n) const noexcept;
+    static constexpr int kAnRing = 1 << 16;
+    uint32_t analyzerWritten (int which) const noexcept { return anWrite[(size_t) which].load (std::memory_order_acquire); }
+    void readAnalyzer (int which, float* dst, int n, uint32_t end) const noexcept;  // the n samples before position end
     std::atomic<bool> analyzerOn { false };
     std::atomic<bool> scShown { false };  // a band hears a connected side chain: its spectrum is drawn
     // band listening, driven by the window while the mouse button is held (never saved): band index or -1, level in dB

@@ -155,7 +155,6 @@ EqDisplay::EqDisplay (KernqAudioProcessor& p) : proc (p)
         s.assign ((size_t) kN / 2, -120.0f);
     dbRange = dbTarget = dbBase = userRange = rangeStep (proc.uiDbRange.load());
     proc.analyzerOn.store (true);
-    startTimerHz (60);
 }
 
 EqDisplay::~EqDisplay()
@@ -194,7 +193,7 @@ void EqDisplay::setDisplayRange (double db)
 
 // The scale widens when a band or its dynamic range is moved out of it, and narrows again when the same edit comes back.
 // After the edit it stays. Outside an edit (a typed value, a loaded project) it only widens.
-void EqDisplay::fitRange()
+void EqDisplay::fitRange (double n)
 {
     const bool now = dragging >= 0 || rangeDrag >= 0 || (editingOutside && editingOutside());
     const double need = neededRange();
@@ -207,7 +206,7 @@ void EqDisplay::fitRange()
     lastNeed = need;
     if (std::abs (dbRange - dbTarget) > 1e-9)
     {
-        dbRange += (dbTarget - dbRange) * 0.22;
+        dbRange += (dbTarget - dbRange) * (1.0 - std::pow (1.0 - 0.22, n));
         if (std::abs (dbRange / dbTarget - 1.0) < 0.003) dbRange = dbTarget;
     }
 }
@@ -574,14 +573,10 @@ void EqDisplay::mouseDoubleClick (const juce::MouseEvent& e)
             const double f = juce::jlimit (kFmin, kFmax, fOf (e.position.x));
             // like a dedicated EQ: lowest region gives a low cut, highest a high cut, otherwise a bell
             const int shape = f < 30.0 ? 2 : f > 16000.0 ? 4 : 0;
-            proc.resetBand (b);  // a new band starts from the defaults, whatever an earlier band left there
-            setParam (b, "shape", (float) shape);
-            setParam (b, "slope", 1.0f);
-            setParam (b, "freq", (float) f);
-            setParam (b, "gain", shape == 0 ? (float) juce::jlimit (-dbTarget, dbTarget, dbOf (e.position.y)) : 0.0f);
-            setParam (b, "q", 1.0f);
-            setParam (b, "on", 1.0f);
-            setParam (b, "used", 1.0f);
+            // a new band starts from the defaults, whatever an earlier band left there; one step for the host
+            proc.setBandValues (b, { { "shape", (float) shape }, { "slope", 1.0f }, { "freq", (float) f },
+                                     { "gain", shape == 0 ? (float) juce::jlimit (-dbTarget, dbTarget, dbOf (e.position.y)) : 0.0f },
+                                     { "q", 1.0f }, { "on", 1.0f }, { "used", 1.0f } }, true);
             if (onSelect) onSelect (b);
             return;
         }
@@ -626,59 +621,99 @@ void EqDisplay::mouseMove (const juce::MouseEvent& e)
     if (hv != hover) { hover = hv; repaint(); }
 }
 
-void EqDisplay::updateSpectrum()
+static double perFrame (double share, double frames) { return 1.0 - std::pow (1.0 - share, frames); }  // share: at 60 frames a second
+
+void EqDisplay::buildColumns (int n, double fs)
+{
+    columnsFs = fs;
+    columns.resize ((size_t) n);
+    const double binHz = fs / kN;
+    for (int k = 0; k < n; ++k)
+    {
+        auto& c = columns[(size_t) k];
+        const double f = fOf ((float) (2 * k));
+        const double lo = fOf ((float) (2 * k - 1)) / binHz, hi = fOf ((float) (2 * k + 1)) / binHz, x = f / binHz;
+        c.shown = f >= 5.0 && hi < kN / 2 - 3;
+        c.wide = hi - lo >= 2.0;
+        c.i = c.wide ? juce::roundToInt (x) : juce::jmax (1, (int) x);
+        c.x = x - c.i;
+        c.lo = (int) std::ceil (lo); c.hi = (int) hi;
+        c.tilt = 4.5 * std::log2 (f / 1000.0);
+    }
+}
+
+void EqDisplay::updateSpectrum (double seconds)
 {
     const int nc = getWidth() / 2 + 1;
     const double fs = proc.sampleRateForUi();
     if (std::abs (winFs - fs) > 0.5) buildWindow (fs);
+    if ((int) columns.size() != nc || std::abs (columnsFs - fs) > 0.5) buildColumns (nc, fs);
     const int L = (int) win.size();
-    const double binHz = fs / kN;
+    frames = seconds > 0.0 ? 60.0 * seconds : 1.0;
+    const float up = (float) perFrame (0.45, frames), down = (float) perFrame (0.07, frames);
     for (int which = 0; which < 3; ++which)
     {
         auto& c = cols[(size_t) which];
-        if (which == 2 && ! proc.scShown.load (std::memory_order_relaxed)) { c.clear(); lastWrites[2] = -1; continue; }
+        if (which == 2 && ! proc.scShown.load (std::memory_order_relaxed)) { c.clear(); reader[2] = {}; continue; }
         if ((int) c.size() != nc) c.assign ((size_t) nc, -140.0f);
-        const int w = proc.readAnalyzer (which, buf.data(), L);
-        const bool fresh = w != lastWrites[(size_t) which];
-        lastWrites[(size_t) which] = w;
         auto& s = spec[(size_t) which];  // level per bin, dB
-        if (fresh)
+        if (reader[which].advance (proc.analyzerWritten (which), fs, seconds))
         {
             // the latest ~70 ms, 4-term window, zero-padded: a steady tone shows its peak level as a round peak of the
             // same width in Hz at every frequency
+            proc.readAnalyzer (which, buf.data(), L, reader[which].end);
             for (int i = 0; i < L; ++i) buf[(size_t) i] *= win[(size_t) i];
             std::fill (buf.begin() + L, buf.end(), 0.0f);
             fft.performFrequencyOnlyForwardTransform (buf.data());
             for (int i = 0; i < kN / 2; ++i)
-                s[(size_t) i] = (float) (20.0 * std::log10 (buf[(size_t) i] * winNorm + 1e-7));
+                s[(size_t) i] = 20.0f * std::log10 (buf[(size_t) i] * (float) winNorm + 1e-7f);
         }
         // each column: below about two bins apart, a smooth curve through the bins at its frequency; wider, the
         // highest bin it covers (a narrow peak is never lost); 4.5 dB/oct tilt; then ballistics - quick rise, slow fall
         for (int k = 0; k < nc; ++k)
         {
-            const double f = fOf ((float) (2 * k));
-            const double lo = fOf ((float) (2 * k - 1)) / binHz, hi = fOf ((float) (2 * k + 1)) / binHz, x = f / binHz;
+            const auto& w = columns[(size_t) k];
             double db = -140.0;
-            if (f >= 5.0 && hi < kN / 2 - 3)
+            if (w.shown)
             {
-                if (hi - lo < 2.0)
+                const size_t i = (size_t) w.i;
+                if (! w.wide)
                 {
-                    const int i = juce::jmax (1, (int) x);
-                    const double t = x - i, p0 = s[(size_t) i - 1], p1 = s[(size_t) i], p2 = s[(size_t) i + 1], p3 = s[(size_t) i + 2];
+                    const double t = w.x, p0 = s[i - 1], p1 = s[i], p2 = s[i + 1], p3 = s[i + 2];
                     db = p1 + 0.5 * t * (p2 - p0 + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)));
                 }
                 else
                 {
-                    db = s[(size_t) juce::roundToInt (x)];
-                    for (int j = (int) std::ceil (lo); j <= (int) hi; ++j)
+                    db = s[i];
+                    for (int j = w.lo; j <= w.hi; ++j)
                         db = std::max (db, (double) s[(size_t) j]);
                 }
             }
-            const float d = (float) (db + 4.5 * std::log2 (f / 1000.0));
+            const float d = (float) (db + w.tilt);
             float& v = c[(size_t) k];
-            v += (d - v) * (d > v ? 0.45f : 0.07f);
+            v += (d - v) * (d > v ? up : down);
         }
     }
+}
+
+const std::vector<double>& EqDisplay::curve (int band, int which, const deq::BandSettings& s, double fs)
+{
+    auto& c = curves[(size_t) band][(size_t) which];
+    const auto& o = c.s;
+    if (c.valid && c.db.size() == curveFreq.size() && juce::exactlyEqual (c.fs, fs) && o.shape == s.shape && o.slope == s.slope
+        && juce::exactlyEqual (o.freq, s.freq) && juce::exactlyEqual (o.gain, s.gain) && juce::exactlyEqual (o.q, s.q)
+        && o.bpLegacy == s.bpLegacy && o.steepLegacy == s.steepLegacy && o.edgeLegacy == s.edgeLegacy && o.lcLegacy == s.lcLegacy)
+        return c.db;
+    const auto d = deq::design (s, fs);
+    c.db.resize (curveFreq.size());
+    for (size_t k = 0; k < curveFreq.size(); ++k)
+    {
+        double re = 1, im = 0;
+        if (d.supported) deq::response (d, curveFreq[k], fs, re, im);
+        c.db[k] = 20.0 * std::log10 (std::max (std::hypot (re, im), 1e-6));
+    }
+    c.s = s; c.fs = fs; c.valid = true;
+    return c.db;
 }
 
 void EqDisplay::buildWindow (double fs)
@@ -697,10 +732,10 @@ void EqDisplay::buildWindow (double fs)
     winNorm = 2.0 / sum;  // a sine of peak amplitude A reads A in its top bin
 }
 
-void EqDisplay::timerCallback()
+void EqDisplay::frame (double seconds)
 {
-    fitRange();
-    updateSpectrum();
+    fitRange (60.0 * seconds);
+    updateSpectrum (seconds);
     repaint();
 }
 
@@ -1106,8 +1141,13 @@ void EqDisplay::paint (juce::Graphics& g)
     // -inf, so it meets the edge instead of ending in the air); the band panel, when open, lies over them
     g.saveState();
     const int npts = (int) W / 2 + 1;
-    std::vector<double> sum ((size_t) npts, 0.0);
-    std::vector<deq::BandParams> bands;
+    if ((int) curveFreq.size() != npts)
+    {
+        curveFreq.resize ((size_t) npts);
+        for (int k = 0; k < npts; ++k) curveFreq[(size_t) k] = fOf ((float) (2 * k));
+    }
+    auto& sum = curveSum;
+    sum.assign ((size_t) npts, 0.0);
     for (int b = 0; b < KernqAudioProcessor::kBands; ++b)
     {
         const auto p = proc.readBand (b);
@@ -1119,14 +1159,11 @@ void EqDisplay::paint (juce::Graphics& g)
         // Nyquist lies far past the right edge (measured on its screen, high cut 12 dB/oct at 10 kHz: within 0.1 dB up to
         // 29.5 kHz, where the filter at the real rate levels off near Nyquist)
         const double fsD = 8.0 * fs;
-        const auto d = deq::design (s, fsD);
+        const auto& dbNow = curve (b, 0, s, fsD);
         juce::Path bpth;
         for (int k = 0; k < npts; ++k)
         {
-            const double f = fOf ((float) (2 * k));
-            double re = 1, im = 0;
-            if (d.supported) deq::response (d, f, fsD, re, im);
-            const double db = 20.0 * std::log10 (std::max (std::hypot (re, im), 1e-6));
+            const double db = dbNow[(size_t) k];
             if (p.enabled) sum[(size_t) k] += db;
             const float y = juce::jlimit (-2.0f, H + 2.0f, yOf (db));
             if (k == 0) bpth.startNewSubPath (0.0f, y); else bpth.lineTo ((float) (2 * k), y);
@@ -1140,14 +1177,11 @@ void EqDisplay::paint (juce::Graphics& g)
             {
                 deq::BandSettings s2 = s;
                 s2.gain = gainDb;
-                const auto d2 = deq::design (s2, fsD);
+                const auto& db2 = curve (b, reverse ? 2 : 1, s2, fsD);
                 for (int kk = 0; kk < npts; ++kk)
                 {
                     const int k = reverse ? npts - 1 - kk : kk;
-                    const double f = fOf ((float) (2 * k));
-                    double re = 1, im = 0;
-                    if (d2.supported) deq::response (d2, f, fsD, re, im);
-                    const double db = 20.0 * std::log10 (std::max (std::hypot (re, im), 1e-6));
+                    const double db = db2[(size_t) k];
                     const float y = juce::jlimit (-2.0f, H + 2.0f, yOf (db));
                     if (kk == 0 && ! reverse) path.startNewSubPath ((float) (2 * k), y); else path.lineTo ((float) (2 * k), y);
                 }
@@ -1175,6 +1209,7 @@ void EqDisplay::paint (juce::Graphics& g)
         {
             // cuts, notch and band pass: the node sits on 0 dB; a thin line joins it to the curve at its frequency
             const auto c = nodePos (b);
+            const auto d = deq::design (s, fsD);
             double re = 1, im = 0;
             if (d.supported) deq::response (d, p.freq, fsD, re, im);
             const float yc = juce::jlimit (-2.0f, H + 2.0f, yOf (20.0 * std::log10 (std::max (std::hypot (re, im), 1e-6))));
@@ -1572,7 +1607,7 @@ KernqEditor::KernqEditor (KernqAudioProcessor& p) : AudioProcessorEditor (&p), p
     for (int b = 0; b < KernqAudioProcessor::kBands && first < 0; ++b)
         if (proc.readBand (b).used) first = b;
     selectBand (first);
-    startTimerHz (60);  // the panel glides at the frame rate; the rest of the timer work runs at 20 Hz
+    vblank = juce::VBlankAttachment (this, [this] (double t) { onFrame (t); });  // everything moves in step with the screen
 }
 
 KernqEditor::~KernqEditor() { setLookAndFeel (nullptr); }
@@ -1602,10 +1637,21 @@ void KernqEditor::syncThreshold()
     if (std::abs (thr.getValue() - v) > 1e-6) thr.setValue (v, juce::dontSendNotification);
 }
 
-void KernqEditor::timerCallback()
+void KernqEditor::onFrame (double t)
 {
-    placePanel (true);
-    if (++tick % 3 != 0) return;
+    double dt = t - lastFrame;
+    if (lastFrame > 0.0 && dt < 0.0005) return;                       // the same refresh reported twice
+    if (lastFrame <= 0.0 || dt > 0.25) dt = 1.0 / 60.0;               // the first one, or the window was away
+    lastFrame = t;
+    display.frame (dt);
+    follow (60.0 * dt);
+}
+
+void KernqEditor::follow (double frames)
+{
+    placePanel (frames);
+    if ((sinceSync += frames) < 2.9) return;                          // the rest about 20 times a second
+    sinceSync = 0.0;
     // follow automation and the host: threshold knob, range ring, panel width
     syncThreshold();
     gain.repaint();
@@ -1644,13 +1690,13 @@ void KernqEditor::updateSlopeEnable()
 }
 
 // the panel hangs under the selected node, below the dB scale; it stays put while one of its own controls is held
-void KernqEditor::placePanel (bool glide)
+void KernqEditor::placePanel (double glideFrames)
 {
     if (band < 0 || panel.isMouseButtonDown (true)) return;
     const float target = juce::jlimit (8.0f, (float) juce::jmax (8, kW - panel.getWidth() - 8), display.nodeX (band) - 0.5f * (float) panel.getWidth());
     // follows the node smoothly (half the way each frame at 60 frames a second); a new band or a new width takes its place at once
-    if (! glide || panelBand != band || panelX < 0.0f) panelX = target;
-    else panelX += 0.5f * (target - panelX);
+    if (glideFrames <= 0.0 || panelBand != band || panelX < 0.0f) panelX = target;
+    else panelX += (float) perFrame (0.5, glideFrames) * (target - panelX);
     if (std::abs (target - panelX) < 0.3f) panelX = target;
     panelBand = band;
     panel.setTopLeftPosition (juce::roundToInt (panelX), display.getBottom() - panel.getHeight() - 14);

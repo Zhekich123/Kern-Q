@@ -310,13 +310,11 @@ void KernqAudioProcessor::pushAnalyzer (const float* l, const float* r, int ns, 
     wpos.store (w, std::memory_order_release);
 }
 
-int KernqAudioProcessor::readAnalyzer (int which, float* dst, int n) const noexcept
+void KernqAudioProcessor::readAnalyzer (int which, float* dst, int n, uint32_t end) const noexcept
 {
-    const uint32_t w = anWrite[(size_t) which].load (std::memory_order_acquire);
     const auto& ring = anRing[(size_t) which];
     for (int i = 0; i < n; ++i)
-        dst[i] = ring[(w - (uint32_t) n + (uint32_t) i) & (kAnRing - 1)];
-    return (int) w;
+        dst[i] = ring[(end - (uint32_t) n + (uint32_t) i) & (kAnRing - 1)];
 }
 
 juce::AudioProcessorEditor* KernqAudioProcessor::createEditor() { return new KernqEditor (*this); }
@@ -377,15 +375,23 @@ KernqAudioProcessor::~KernqAudioProcessor()
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new KernqAudioProcessor(); }
 
-void KernqAudioProcessor::resetBand (int band)
+void KernqAudioProcessor::setBandValues (int band, std::initializer_list<std::pair<const char*, float>> plain, bool restDefault)
 {
     static const char* keys[] = { "on", "shape", "slope", "freq", "gain", "q", "place", "dyn", "range", "thr",
-                                  "dmode", "att", "rel", "ratio", "knee", "thrAuto", "sc" };
+                                  "dmode", "att", "rel", "ratio", "knee", "thrAuto", "sc", "used" };
+    std::vector<std::pair<juce::RangedAudioParameter*, float>> todo;
     for (const char* k : keys)
         if (auto* prm = apvts.getParameter (pid (band, k)))
         {
-            prm->beginChangeGesture();
-            prm->setValueNotifyingHost (prm->getDefaultValue());
-            prm->endChangeGesture();
+            float v = prm->getValue();
+            if (restDefault && juce::StringRef (k) != juce::StringRef ("used")) v = prm->getDefaultValue();
+            for (const auto& [name, x] : plain)
+                if (juce::StringRef (k) == juce::StringRef (name)) v = prm->convertTo0to1 (x);
+            if (! juce::exactlyEqual (v, prm->getValue())) todo.emplace_back (prm, v);
         }
+    for (auto& [prm, v] : todo) prm->beginChangeGesture();
+    for (auto& [prm, v] : todo) prm->setValueNotifyingHost (v);   // "used" comes last: a new band appears with its values set
+    for (auto& [prm, v] : todo) prm->endChangeGesture();
 }
+
+void KernqAudioProcessor::resetBand (int band) { setBandValues (band, {}, true); }

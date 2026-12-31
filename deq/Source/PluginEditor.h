@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 
+#include "AnalyzerReader.h"
 #include "PluginProcessor.h"
 
 // Kern-Q interface: everything is drawn as vectors (sharp at any display scale).
@@ -21,10 +22,10 @@ public:
     juce::Colour accent { 0xff4fb4ff };  // the selected band's colour
 };
 
-class EqDisplay final : public juce::Component, private juce::Timer
+class EqDisplay final : public juce::Component
 {
 public:
-    void tick() { updateSpectrum(); for (int i = 0; i < 4; ++i) fitRange(); }  // one analyser frame (snapshot tool)
+    void tick() { updateSpectrum (0.0); for (int i = 0; i < 4; ++i) fitRange (1.0); }  // one analyser frame (snapshot tool)
     explicit EqDisplay (KernqAudioProcessor&);
     ~EqDisplay() override;
     void paint (juce::Graphics&) override;
@@ -49,8 +50,9 @@ public:
     static constexpr float kScaleTop = 22.0f, kScaleBottom = 396.0f;  // proportions of the reference view: below -range about as much again
     static juce::Colour bandColour (int band);
 
+    void frame (double seconds);  // called once per screen refresh with the time since the last one
+
 private:
-    void timerCallback() override;
     float xOf (double f) const;
     double fOf (float x) const;
     float yOf (double db) const;
@@ -61,7 +63,7 @@ private:
     void setParam (int band, const char* name, float value);
     void beginGesture (int band);
     void endGesture();
-    void updateSpectrum();
+    void updateSpectrum (double seconds);
 
     KernqAudioProcessor& proc;
     double dbRange = 12.0;          // display +-dB as drawn now; moves smoothly to dbTarget
@@ -72,7 +74,7 @@ private:
     bool editing = false;
     static double rangeStep (double db) { return db <= 3.0 ? 3.0 : db <= 6.0 ? 6.0 : db <= 12.0 ? 12.0 : 30.0; }
     double neededRange() const;     // the largest gain, or gain + dynamic range, of the bands
-    void fitRange();
+    void fitRange (double frames);
     void setDisplayRange (double db);
     juce::Rectangle<float> rangeButton() const { return { (float) getWidth() - 62.0f, 5.0f, 54.0f, 20.0f }; }
     // the end of the dynamic range on the display: a pair of small arrows that can be dragged
@@ -111,7 +113,17 @@ private:
     static constexpr int kOrder = 14, kN = 1 << kOrder;  // transform size; the analysis window (about 70 ms) is zero-padded to it
     juce::dsp::FFT fft { kOrder };
     std::vector<float> buf, spec[3], cols[3];  // spec: power per bin; cols: shown level per 2-pixel column (dB)
-    int lastWrites[3] { -1, -1, -1 };
+    AnalyzerReader reader[3];
+    double frames = 1.0;     // length of the current frame in units of 1/60 s
+    struct Column { double tilt, x; int lo, hi, i; bool shown, wide; };
+    std::vector<Column> columns;  // where each 2-pixel column lies in the transform, rebuilt when the width or rate changes
+    double columnsFs = 0.0;
+    void buildColumns (int n, double fs);
+    // the curve of a band on the display is computed again only when the band changes
+    struct Curve { bool valid = false; deq::BandSettings s; double fs = 0.0; std::vector<double> db; };
+    std::array<std::array<Curve, 3>, KernqAudioProcessor::kBands> curves;  // now, static, end of the dynamic range
+    std::vector<double> curveFreq, curveSum;
+    const std::vector<double>& curve (int band, int which, const deq::BandSettings&, double fs);
     // per column: Gaussian weights over the bins (1/30 octave wide, at least ~1.2 bins), rebuilt when the width or rate changes
     std::vector<float> win;  // the analysis window, its length set by the sample rate
     double winFs = 0.0, winNorm = 1.0;
@@ -216,7 +228,7 @@ public:
     void paint (juce::Graphics& g) override { if (onPaint) onPaint (g); }
 };
 
-class KernqEditor final : public juce::AudioProcessorEditor, private juce::Timer
+class KernqEditor final : public juce::AudioProcessorEditor
 {
 public:
     explicit KernqEditor (KernqAudioProcessor&);
@@ -226,16 +238,18 @@ public:
     void parentHierarchyChanged() override;
     void selectBandForSnapshot (int b) { selectBand (b); }
     void listenForSnapshot (int b) { display.listenForSnapshot (b); }
-    void tickForSnapshot() { display.tick(); timerCallback(); }
+    void tickForSnapshot() { display.tick(); follow (1.0); }
 
 private:
-    void timerCallback() override;
+    void onFrame (double timestamp);
+    void follow (double frames);
+    double lastFrame = 0.0, sinceSync = 0.0;
     void selectBand (int band);
     void updateSlopeEnable();
     void layoutPanel();
-    void placePanel (bool glide = false);
+    void placePanel (double glideFrames = 0.0);
     float panelX = -1.0f;   // where the panel stands now (it glides after the node)
-    int panelBand = -1, tick = 0;
+    int panelBand = -1;
     void layoutRoot();
     void paintBar (juce::Graphics&);
     void syncThreshold();
@@ -269,6 +283,7 @@ private:
     std::unique_ptr<SA> aFreq, aGain, aQ, aRange, aAtt, aRel, aRatio, aKnee, aOut, aScale;
     std::unique_ptr<BA> aOn, aDyn, aAuto, aSc;
     bool thrDragging = false;
+    juce::VBlankAttachment vblank;  // last: gone before anything it draws
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KernqEditor)
 };

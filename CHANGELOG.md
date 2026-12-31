@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Smoother display. The sound is unchanged.
+
+Fixed:
+- The spectrum moves evenly on every screen refresh, whatever the buffer size of the host. It used to move once per audio
+  block: with large buffers only about 20 times a second.
+- The window is drawn in step with the screen: no more doubled frames, also while bands are added and dragged.
+- Adding or removing a band is one step for the host instead of 17 parameter gestures in a row.
+
 ## 1.0.3 — 2026-12-28
 
 Added:
