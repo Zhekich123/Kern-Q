@@ -6,6 +6,24 @@ Linux: the zip built by GitHub Actions) — except the sanitizer runs, which nee
 code. The checksums of the attached files are in `SHA256SUMS` on the release page. The tools are in this repository
 (`tools/plugstress`, `tools/rtguard`), so every check can be repeated.
 
+## 1.0.4 (2027-01-01)
+
+1.0.4 changes only the window: how the spectrum is read and when it is drawn. The audio code is the same as in 1.0.3.
+
+| Check | macOS (Apple M4) | Linux (GitHub Actions) | Windows Server 2025 (GitHub Actions) |
+|---|---|---|---|
+| Core tests (50 test cases, 143 466 checks, including the golden renders) | pass | pass | pass |
+| pluginval, strictness 10, with the editor | pass | pass | pass |
+| Fuzzing, editor opened and closed 400 times, 50 instances, damaged states | pass | pass | pass |
+| Audio thread: allocations, locks, system calls in Kern-Q | 0 | 0 | not run |
+| AddressSanitizer + UndefinedBehaviorSanitizer | not repeated | no reports | not run |
+
+Display in REAPER on macOS, buffers of 512 and 2048 samples: 60 frames and 60 spectrum updates a second, no late frames while
+bands are added and dragged (1.0.3 with 2048 samples: 21 updates a second). Smoothness on Windows and Linux was not measured.
+
+In REAPER (VST3 and CLAP) a project made on macOS and rendered on Windows differs from the macOS render by -140.9 dB (energy, relative to the signal); a project
+saved on Windows, opened again and rendered again is sample-identical. The long real-time runs were not repeated.
+
 ## 1.0.3 (2026-12-28)
 
 1.0.3 adds the Windows build and makes the saved Output and Gain Scale apply from the first sample after loading.
