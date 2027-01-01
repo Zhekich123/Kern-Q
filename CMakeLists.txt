@@ -7,7 +7,7 @@ endif()
 # Windows: the MSVC runtime inside the plug-in (no Visual C++ redistributable needed), in the libraries too
 set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-project(Kernlab VERSION 1.0.3 LANGUAGES C CXX)
+project(Kernlab VERSION 1.0.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

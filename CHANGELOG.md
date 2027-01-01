@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.4 — 2027-01-01
 
 Smoother display. The sound is unchanged.
 

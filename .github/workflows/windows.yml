@@ -10,7 +10,7 @@ on:
     branches: ['windows-beta']
 
 env:
-  V: 1.0.3
+  V: 1.0.4
   NAME: Kern-Q
   T: deq
   REAPER_V: 786
