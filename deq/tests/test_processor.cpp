@@ -216,6 +216,45 @@ TEST_CASE("dynamics: Auto threshold settles at the measured steady-tone values",
     }
 }
 
+TEST_CASE("dynamics: the gain shown moves evenly for any block size and does not touch the sound", "[processor][dynamics]") {
+    // drum-like bursts, 60 pictures a second. Shown block by block, the gain jumped once per block.
+    const int n = 96000, len = 3360;
+    auto run = [&](int block, DynTrace* tr, uint32_t start, std::vector<float>& l) {
+        Processor p; p.prepare(48000);
+        BandParams b; b.used = true; b.shape = Shape::Bell; b.freq = 1000; b.q = 1;
+        b.dyn.enabled = true; b.dyn.range = -24; b.dyn.threshold = -30;
+        p.setBand(3, b);
+        l.resize(n); auto r = l;
+        for (int i = 0; i < n; ++i) l[i] = r[i] = float(0.5 * std::exp(-double(i % 12000) / 1500) * std::sin(2 * 3.14159265358979 * 1000 * i / 48000.0));
+        for (int pos = 0; pos < n; pos += block) {
+            p.setDynTrace(tr, start + uint32_t(pos));
+            p.process(l.data() + pos, r.data() + pos, std::min(block, n - pos));
+        }
+    };
+    std::vector<float> plain, noted;
+    run(2048, nullptr, 0, plain);
+    std::vector<double> first;
+    for (int block : {32, 100, 512, 2048, 8192}) {
+        CAPTURE(block);
+        DynTrace tr(kMaxBands);
+        const uint32_t start = uint32_t(0) - 48000u;   // the sample count wraps in the middle
+        run(block, &tr, start, noted);
+        if (block == 2048) CHECK(noted == plain);
+        std::vector<double> g;
+        for (int end = n - 48000; end <= n; end += 800) g.push_back(tr.shown(3, start + uint32_t(end), len));
+        double lo = 0, hi = -99, turn = 0;
+        for (size_t i = 0; i < g.size(); ++i) {
+            lo = std::min(lo, g[i]); hi = std::max(hi, g[i]);
+            if (i > 1) turn = std::max(turn, std::abs(g[i] - 2 * g[i - 1] + g[i - 2]));   // a jerk: the change of the step
+        }
+        CHECK(hi - lo > 4.0);          // it does move
+        CHECK(turn < 0.4 * (hi - lo));   // even a sudden drop over the whole way is spread over four pictures or more
+        if (first.empty()) first = g;
+        for (size_t i = 0; i < g.size(); ++i) CHECK(std::abs(g[i] - first[i]) < 0.35);
+        CHECK(tr.shown(0, start + uint32_t(n), len) == 0.0f);
+    }
+}
+
 #include "golden_render.h"
 #include <fstream>
 

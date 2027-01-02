@@ -288,13 +288,11 @@ void KernqAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             pushAnalyzer (scL, scR, ns, 2);
     }
     dsp.setSidechain (scL, scR);
+    dsp.setDynTrace (an ? &dynTrace : nullptr, anWrite[1].load (std::memory_order_relaxed));  // along the output's analyzer ring
     dsp.process (l, r, ns);
     dsp.setSidechain (nullptr, nullptr);
     if (an)
         pushAnalyzer (l, r, ns, 1);
-    for (int b = 0; b < kBands; ++b)
-        if (sent[(size_t) b].used || dynDb[(size_t) b].load (std::memory_order_relaxed) != 0.0f)
-            dynDb[(size_t) b].store ((float) dsp.bandDynDb (b), std::memory_order_relaxed);
 }
 
 void KernqAudioProcessor::pushAnalyzer (const float* l, const float* r, int ns, int which) noexcept

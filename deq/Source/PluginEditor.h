@@ -114,6 +114,7 @@ private:
     juce::dsp::FFT fft { kOrder };
     std::vector<float> buf, spec[3], cols[3];  // spec: power per bin; cols: shown level per 2-pixel column (dB)
     AnalyzerReader reader[3];
+    std::array<float, KernqAudioProcessor::kBands> dynShown {};  // dynamic gain of each band as drawn now, dB
     double frames = 1.0;     // length of the current frame in units of 1/60 s
     struct Column { double tilt, x; int lo, hi, i; bool shown, wide; };
     std::vector<Column> columns;  // where each 2-pixel column lies in the transform, rebuilt when the width or rate changes

@@ -5,7 +5,7 @@ The Windows build is a beta: it is tested automatically, but on few real compute
 
 Nothing else needs to be installed (no Visual C++ redistributable).
 
-1. Download `Kern-Q-1.0.4-Windows-x64.zip`. Before unpacking, right-click the file, choose **Properties**, tick **Unblock**
+1. Download `Kern-Q-1.0.5-Windows-x64.zip`. Before unpacking, right-click the file, choose **Properties**, tick **Unblock**
    at the bottom if it is there, and press OK. Then unpack the archive.
 2. Quit your DAW.
 3. Copy the plug-in for your DAW. Windows asks for administrator permission: these are the standard folders shared by all programs.
@@ -27,7 +27,7 @@ archive (step 1), unpack it again and replace the files.
 To make sure that the download is intact, compare its checksum with the `.sha256` file next to it, in PowerShell:
 
 ```
-Get-FileHash Kern-Q-1.0.4-Windows-x64.zip
+Get-FileHash Kern-Q-1.0.5-Windows-x64.zip
 ```
 
 ## Uninstalling

@@ -3,6 +3,7 @@
 // Behaviour described in deq/docs/model.md ("Parameter changes", "Processing").
 #pragma once
 #include "deq_design.h"
+#include "deq_dyn_trace.h"
 #include "deq_dynamics.h"
 #include "deq_solo.h"
 
@@ -69,6 +70,8 @@ public:
     // Side-chain input for the next process() call (same length; right may be nullptr for mono; both nullptr: no side chain,
     // bands set to it hear silence). Bands without dyn.external never read it.
     void setSidechain(const float* left, const float* right) { scInL_ = left; scInR_ = right; }
+    // for the display: the dynamic gain of the bands is noted along the sound from sample count `pos` on (nullptr: not noted)
+    void setDynTrace(DynTrace* trace, uint32_t pos) { trace_ = trace; tracePos_ = pos; }
 
     const BandParams& band(int i) const { return bands_[size_t(i)].p; }
     double bandDynDb(int i) const { return bands_[size_t(i)].dynDb; }   // momentary dynamic gain (for display)
@@ -157,6 +160,7 @@ private:
     std::array<BandState, kMaxBands> bands_{};
     std::array<double, kTick> bufL_{}, bufR_{}, inL_{}, inR_{}, inM_{}, inS_{}, scL_{}, scR_{};
     const float* scInL_ = nullptr; const float* scInR_ = nullptr;
+    DynTrace* trace_ = nullptr; uint32_t tracePos_ = 0;
 };
 
 }  // namespace deq

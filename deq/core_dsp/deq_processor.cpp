@@ -841,6 +841,11 @@ bool Processor::atRest() {
 
 void Processor::process(float* left, float* right, int numSamples) {
     const bool stereo = right != nullptr;
+    const uint32_t shownFrom = tracePos_;
+    if (trace_) {   // bands at rest keep their gain over the block; the ones at work note it tick by tick below
+        tracePos_ += uint32_t(numSamples);
+        for (int i = 0; i < kMaxBands; ++i) trace_->put(i, shownFrom, tracePos_, float(bands_[size_t(i)].dynDb));
+    }
     // a non-finite input sample (from a broken source upstream) is taken as silence: in the filter memory it would stay
     // for good and the band would put out nothing but NaN from then on
     for (int i = 0; i < numSamples; ++i) if (!std::isfinite(left[i])) left[i] = 0.0f;
@@ -1040,6 +1045,9 @@ void Processor::process(float* left, float* right, int numSamples) {
                 }
             }
         }
+        if (trace_)
+            for (int k = 0; k < numLive_; ++k)
+                trace_->put(live_[size_t(k)], shownFrom + uint32_t(pos), shownFrom + uint32_t(pos + n), float(bands_[size_t(live_[size_t(k)])].dynDb));
         scale_.advance(n);
         if (solo) {
             // listening: output level applies, automatic level correction does not (measured)

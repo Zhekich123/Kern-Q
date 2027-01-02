@@ -56,7 +56,8 @@ public:
     void resetBand (int band);
     // several values of one band as one user step: one gesture for the host, and only the values that change
     void setBandValues (int band, std::initializer_list<std::pair<const char*, float>> plain, bool restDefault);
-    float dynGainDb (int band) const noexcept { return dynDb[(size_t) band].load (std::memory_order_relaxed); }
+    // the dynamic gain of a band for the display: averaged over the `length` samples before position `end` of the output's ring
+    float dynGainDb (int band, uint32_t end, int length) const noexcept { return dynTrace.shown (band, end, length); }
 
     // analyzer: mono rings of input (0), output (1) and side chain (2); one writer (audio), one reader (UI)
     static constexpr int kAnRing = 1 << 16;
@@ -106,7 +107,7 @@ private:
         if (b >= 1 && b <= kBands)
             dirtyBands.fetch_or (1u << (b - 1), std::memory_order_release);
     }
-    std::array<std::atomic<float>, kBands> dynDb {};
+    deq::DynTrace dynTrace { kBands };
     std::atomic<double> uiRate { 48000.0 };
     std::atomic<int> modelVersion { kModelVersion };
  public:

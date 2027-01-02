@@ -736,6 +736,9 @@ void EqDisplay::frame (double seconds)
 {
     fitRange (60.0 * seconds);
     updateSpectrum (seconds);
+    // the dynamic gain over the same stretch of sound as the output's spectrum: the curves move evenly and together with it
+    for (int b = 0; b < KernqAudioProcessor::kBands; ++b)
+        dynShown[(size_t) b] = proc.dynGainDb (b, reader[1].end, (int) win.size());
     repaint();
 }
 
@@ -1010,7 +1013,7 @@ void EqDisplay::paintCard (juce::Graphics& g)
     // values
     {
         auto fmtF = [] (double f) { return f >= 1000.0 ? juce::String (f / 1000.0, f >= 10000.0 ? 2 : 3) + " kHz" : juce::String (f, 2) + " Hz"; };
-        const double gdb = p.gain + (p.dyn.enabled ? (double) proc.dynGainDb (b) : 0.0);
+        const double gdb = p.gain + (p.dyn.enabled ? (double) dynShown[(size_t) b] : 0.0);
         juce::String lines[3] = { fmtF (p.freq), hasGain (p.shape) ? (gdb > 0.0049 ? "+" : "") + juce::String (gdb, 2) + " dB" : juce::String ("-"),
                                   "Q: " + juce::String (p.q, p.q >= 10.0 ? 2 : 3) };
         if (held)
@@ -1153,7 +1156,7 @@ void EqDisplay::paint (juce::Graphics& g)
         const auto p = proc.readBand (b);
         if (! p.used) continue;
         deq::BandSettings s { p.shape, p.slope, juce::jlimit (1.0, p.edgeLegacy ? 0.4999 * fs : 30000.0, p.freq),
-                              juce::jlimit (-30.0, 30.0, p.gain + (p.dyn.enabled ? (double) proc.dynGainDb (b) : 0.0)), p.q };
+                              juce::jlimit (-30.0, 30.0, p.gain + (p.dyn.enabled ? (double) dynShown[(size_t) b] : 0.0)), p.q };
         s.bpLegacy = p.bpLegacy; s.steepLegacy = p.steepLegacy; s.edgeLegacy = p.edgeLegacy; s.lcLegacy = p.lcLegacy;
         // the curves show the band's analog shape, as the reference does: the same design at eight times the rate, whose
         // Nyquist lies far past the right edge (measured on its screen, high cut 12 dB/oct at 10 kHz: within 0.1 dB up to

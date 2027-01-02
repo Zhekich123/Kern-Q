@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.5 — 2027-01-02
+
+Smoother dynamics on the display. The sound is unchanged.
+
+Fixed:
+- The curve of a dynamic band moves evenly on every screen refresh, whatever the buffer size, and in step with the spectrum. It
+  used to jump once per audio block.
+
 ## 1.0.4 — 2027-01-01
 
 Smoother display. The sound is unchanged.
