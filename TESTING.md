@@ -6,6 +6,26 @@ Linux: the zip built by GitHub Actions) — except the sanitizer runs, which nee
 code. The checksums of the attached files are in `SHA256SUMS` on the release page. The tools are in this repository
 (`tools/plugstress`, `tools/rtguard`), so every check can be repeated.
 
+## 1.0.5 (2027-01-02)
+
+1.0.5 changes only the display: the curve of a dynamic band is drawn from the gain noted along the sound instead of one value per
+audio block. The sound is the same as in 1.0.4 (sample-identical on macOS with a dynamic band).
+
+| Check | macOS (Apple M4) | Linux (GitHub Actions) | Windows Server 2025 (GitHub Actions) |
+|---|---|---|---|
+| Core tests (51 test cases, 143 787 checks, including the golden renders) | pass | pass | pass |
+| pluginval, strictness 10, with the editor | pass | pass | pass |
+| Fuzzing, editor opened and closed 400 times, 50 instances, damaged states | pass | pass | pass |
+| Audio thread: allocations, locks, system calls in Kern-Q | 0 | 0 | not run |
+| AddressSanitizer + UndefinedBehaviorSanitizer | not repeated | no reports | not run |
+| ThreadSanitizer (tests, states, editor) | no reports | not finished at release | not run |
+
+Movement of the curve, 60 frames a second, drum-like bursts: with buffers of 1024 and 2048 samples it stood still in 13 and 36 of
+59 frames in 1.0.4, and in none in 1.0.5; the movement is the same for 512, 1024 and 2048 samples. Measured on macOS only.
+
+In REAPER (VST3 and CLAP) a project made on macOS and rendered on Windows differs from the macOS render by -140.9 dB (energy, relative to the signal); a project
+saved on Windows, opened again and rendered again is sample-identical. The 12-hour runs were not repeated; a 30-minute run on Linux passed.
+
 ## 1.0.4 (2027-01-01)
 
 1.0.4 changes only the window: how the spectrum is read and when it is drawn. The audio code is the same as in 1.0.3.
