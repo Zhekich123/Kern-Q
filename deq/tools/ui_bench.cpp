@@ -1,19 +1,55 @@
 // deq — smoothness of the editor in a real window: audio runs in real time, bands are added and dragged as a user would,
 // and the time between painted frames, the time spent painting one and the longest stall are printed for each stage.
 // usage: deq_ui_bench [bands at the start=0] [block=512] [scale=1] [host=1: save the state after every gesture, as a host with undo does]
-#include <CoreFoundation/CoreFoundation.h>
+#ifdef __APPLE__
+ #include <CoreFoundation/CoreFoundation.h>
+#endif
 #include "../Source/PluginEditor.h"
 #include "../Source/PluginProcessor.h"
-#include <sys/resource.h>
+#ifdef _WIN32
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#else
+ #include <sys/resource.h>
+#endif
 #include <atomic>
 #include <cmath>
 #include <functional>
 #include <random>
 #include <thread>
 
+#ifndef __APPLE__
+namespace juce::detail { bool dispatchNextMessageOnSystemQueue (bool returnIfNoPendingMessages); }
+#endif
+
 namespace
 {
+// the window's messages for about a millisecond
+void pump()
+{
+   #ifdef __APPLE__
+    CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.001, true);
+   #else
+    const double end = juce::Time::getMillisecondCounterHiRes() + 1.0;
+    while (juce::detail::dispatchNextMessageOnSystemQueue (true))
+        if (juce::Time::getMillisecondCounterHiRes() > end) return;
+    juce::Thread::sleep (1);
+   #endif
+}
+
+#ifdef _WIN32
+double cpuMs()
+{
+    FILETIME c, e, k, u;
+    GetProcessTimes (GetCurrentProcess(), &c, &e, &k, &u);
+    auto ms = [] (FILETIME t) { return 1.0e-4 * (double) (((juce::uint64) t.dwHighDateTime << 32) | t.dwLowDateTime); };
+    return ms (k) + ms (u);
+}
+#else
 double cpuMs() { rusage r; getrusage (RUSAGE_SELF, &r); return 1000.0 * (double) (r.ru_utime.tv_sec + r.ru_stime.tv_sec) + 0.001 * (double) (r.ru_utime.tv_usec + r.ru_stime.tv_usec); }
+#endif
 double nowMs() { return juce::Time::getMillisecondCounterHiRes(); }
 
 struct Mark final : juce::Component
@@ -119,7 +155,7 @@ int main (int argc, char** argv)
         while (nowMs() - t0 < ms)
         {
             if (step && nowMs() >= nextStep) { const double a = nowMs(); step ((a - t0) / ms); handler = std::max (handler, nowMs() - a); nextStep += 8.0; }
-            CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.001, true);
+            pump();
         }
         const double cpu = 100.0 * (cpuMs() - cpu0) / (nowMs() - t0);
         std::vector<double> gap;
