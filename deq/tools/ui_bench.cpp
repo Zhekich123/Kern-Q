@@ -79,6 +79,14 @@ EqDisplay* findDisplay (juce::Component* c)
         if (auto* d = findDisplay (ch)) return d;
     return nullptr;
 }
+// an empty window of the same size that only fills itself: what this machine can do at best
+struct Plain final : juce::Component
+{
+    std::vector<double>& at;
+    juce::VBlankAttachment v;
+    explicit Plain (std::vector<double>& a) : at (a), v (this, [this] { repaint(); }) { setOpaque (true); }
+    void paint (juce::Graphics& g) override { at.push_back (nowMs()); g.fillAll (juce::Colour ((juce::uint32) 0xff202020u + (juce::uint32) (at.size() % 32))); }
+};
 }
 
 int main (int argc, char** argv)
@@ -95,7 +103,8 @@ int main (int argc, char** argv)
         if (k == "host") host = v.getIntValue();
     }
     juce::ScopedJuceInitialiser_GUI gui;
-    KernqAudioProcessor proc;
+    const auto made = std::make_unique<KernqAudioProcessor>();  // not on the stack: 1 MB on Windows
+    auto& proc = *made;
     Undo undo;
     if (host != 0) proc.addListener (&undo);
     proc.setPlayConfigDetails (2, 2, 48000.0, block);
@@ -167,9 +176,23 @@ int main (int argc, char** argv)
         for (double g : gap) late += g > 25.0;
         std::printf ("%-22s %5.1f frames/s   gap median %5.1f  p95 %5.1f  max %6.1f ms, late %3d   paint median %5.2f  max %5.2f ms   mouse event max %5.1f ms   CPU %4.0f %%\n",
                      name, 1000.0 * (double) gap.size() / (at.back() - at.front()), gap[gap.size() / 2], gap[gap.size() * 95 / 100], gap.back(), late,
-                     c[c.size() / 2], c.back(), handler, cpu);
+                     c.empty() ? 0.0 : c[c.size() / 2], c.empty() ? 0.0 : c.back(), handler, cpu);
         std::fflush (stdout);
     };
+    {
+        juce::DocumentWindow w2 ("empty", juce::Colours::black, 0);
+        w2.setUsingNativeTitleBar (true);
+        Plain plain (at);
+        plain.setSize (ed->getWidth(), ed->getHeight());
+        win.setVisible (false);
+        w2.setContentNonOwned (&plain, true);
+        w2.setTopLeftPosition (60, 60);
+        w2.setVisible (true);
+        stage ("an empty window", 4000, {});
+        w2.setVisible (false);
+        w2.clearContentComponent();
+        win.setVisible (true);
+    }
     stage ("opening", 1500, {});
     stage ("still", 3000, {});
     juce::Point<float> p { 420.0f, 150.0f };

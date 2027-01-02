@@ -30,12 +30,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
-      - run: sudo apt-get update && sudo apt-get install -y xvfb libasound2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev unzip
+      - run: sudo apt-get update && sudo apt-get install -y xvfb openbox libasound2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev unzip
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j "$(nproc)" --target deq_ui_bench
       - run: |
           B=$(find build -name deq_ui_bench -type f | head -1)
-          xvfb-run -a -s "-screen 0 1920x1080x24" "$B" bands=6 block=512 2>&1 | tee -a smooth.txt
-          xvfb-run -a -s "-screen 0 1920x1080x24" "$B" bands=6 block=2048 2>&1 | tee -a smooth.txt
-          xvfb-run -a -s "-screen 0 1920x1080x24" "$B" bands=6 block=512 scale=1.5 2>&1 | tee -a smooth.txt
+          xvfb-run -a -s "-screen 0 1920x1080x24" bash -c "openbox & sleep 2; $B bands=6 block=512" 2>\&1 | tee -a smooth.txt
+          xvfb-run -a -s "-screen 0 1920x1080x24" bash -c "openbox & sleep 2; $B bands=6 block=2048" 2>\&1 | tee -a smooth.txt
+          xvfb-run -a -s "-screen 0 1920x1080x24" bash -c "openbox & sleep 2; $B bands=6 block=512 scale=1.5" 2>\&1 | tee -a smooth.txt
       - uses: actions/upload-artifact@v4
         with: { name: smooth-linux, path: smooth.txt }
